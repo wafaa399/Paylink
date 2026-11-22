@@ -6,7 +6,7 @@ This repository is our year-work project: from requirements to a locally deploye
 
 ## Team
 
-- [Name 1]: (wafaa399)
+- [Name 1] (wafaa399)
 - [Name 2]
 - [Name 3]
 
