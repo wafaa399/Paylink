@@ -1,1 +1,49 @@
 
+@startuml
+title PayLink - Payment State Diagram
+
+left to right direction
+skinparam shadowing false
+skinparam roundcorner 15
+skinparam state {
+  BackgroundColor #F4F6F8
+  BorderColor #526579
+  FontColor #243447
+  ArrowColor #526579
+}
+
+[*] --> INITIATED
+
+INITIATED --> FUNDS_HELD : Fraud check passed\nSufficient balance
+INITIATED --> REJECTED : Fraud check failed\nInsufficient balance
+
+FUNDS_HELD --> SENT_TO_BILLER : Send payment request
+
+SENT_TO_BILLER --> COMPLETED : Biller confirms
+SENT_TO_BILLER --> FAILED : Biller refuses
+SENT_TO_BILLER --> UNKNOWN : Timeout
+
+UNKNOWN --> COMPLETED : Later confirmation: success
+UNKNOWN --> FAILED : Later confirmation: failure\nor reconciliation finds no payment
+
+FAILED --> REFUNDED : Release held funds
+
+COMPLETED --> [*]
+REJECTED --> [*]
+REFUNDED --> [*]
+
+state COMPLETED #D5F0DF
+state REJECTED #F8DADA
+state FAILED #F8DADA
+state REFUNDED #DCE8FA
+state UNKNOWN #FFF0C2
+
+note right of UNKNOWN
+  Do not refund automatically.
+  Retry after 1, 5, and 15 minutes.
+  If still unresolved, wait for reconciliation.
+  Funds remain held until the result is confirmed.
+end note
+
+@enduml
+
