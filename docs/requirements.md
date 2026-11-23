@@ -131,7 +131,104 @@ As a customer, I want to pay a bill from my wallet, so that I don't have to queu
 - Given my available balance is less than the total, when I confirm, then the payment is Rejected and no money is held.
 - Given the amount is below 5 EGP or above 10,000 EGP, when I try to pay, then it is rejected with a clear reason.
 
-*FR-10 to FR-28 are added below by the other team members.*
+*FR-10 to FR-19 are added below by the other team member.*
+
+### US-20 (FR-20): Search payment by reference**
+
+**Priority:** Must
+
+As a support employee, I want to search for a payment using its reference, so that I can view its full history.
+
+**Acceptance criteria:***
+- Given a valid payment reference, when I search for it, then the system displays the payment details and its full history.
+- Given an invalid payment reference, when I search for it, then the system displays a clear "payment not found" message.
+
+### US-21 (FR-21): Block and unblock customer accounts**
+
+**Priority:** Should
+
+As a support employee, I want to block and unblock customer accounts, so that I can prevent or restore account access when necessary.
+
+**Acceptance criteria:**
+- Given an active customer account, when I block it, then the account status changes to blocked.
+- Given a blocked customer account, when I unblock it, then the account status changes to active.
+- Given I am not authorized to manage accounts, when I try to block or unblock an account, then access is denied.
+
+### US-22 (FR-22): Receive payment notifications**
+
+**Priority:** Must
+
+As a customer, I want to receive SMS and push notifications when a payment succeeds or fails, so that I know the result of my payment.
+
+**Acceptance criteria:**
+- Given a payment is completed, when its status changes to Completed, then the system sends an SMS and a push notification to the customer.
+- Given a payment fails, when its status changes to Failed, then the system sends an SMS and a push notification to the customer.
+
+### US-23 (FR-23): Retry failed notifications**
+
+**Priority:** Should
+
+As a system administrator, I want failed notifications to be retried up to 3 times, so that temporary delivery failures do not cause notifications to be lost immediately.
+
+**Acceptance criteria:**
+- Given an SMS or email notification fails, when the delivery attempt fails, then the system retries sending it up to 3 times.
+- Given all 3 retry attempts fail, when the final attempt is unsuccessful, then the notification is marked as undelivered.
+
+### US-24 (FR-24): Edit fees and limits**
+
+**Priority:** Should
+
+As an admin, I want to edit fee and limit values without redeploying the application, so that I can update business rules easily.
+
+**Acceptance criteria:**
+- Given I am an admin, when I update a fee or limit value, then the system saves the new value.
+- Given a fee or limit has been updated, when a new payment is processed, then the system uses the updated configuration.
+- Given I am not an admin, when I try to edit fees or limits, then access is denied.
+
+### US-25 (FR-25): Record audit logs**
+
+**Priority:** Must
+
+As a company administrator, I want every money movement and administrative action to be recorded in an audit log, so that all important system activities can be traced and reviewed.
+
+**Acceptance criteria:**
+- Given a money movement occurs, when the operation is recorded, then the system creates an audit log entry containing who performed it, when it happened, and why.
+- Given an administrative action is performed, when the action is saved, then the system creates an audit log entry containing the action details.
+- Given an audit log entry exists, when someone tries to modify or delete it, then the system prevents the modification or deletion.
+
+### US-26 (FR-26): Generate daily reconciliation reports**
+
+**Priority:** Should
+
+As a support employee, I want the system to generate a daily reconciliation report from a settlement file, so that I can identify differences between PayLink records and biller records.
+
+**Acceptance criteria:**
+- Given a valid settlement file is available, when the daily reconciliation process runs, then the system compares the settlement records with PayLink payment records.
+- Given a payment mismatch is found, when reconciliation is completed, then the system flags the difference in the daily reconciliation report.
+
+### US-27 (FR-27): Request a refund**
+
+**Priority:** Could
+
+As a customer, I want to request a refund for a completed payment, so that support can review and approve my refund request.
+
+**Acceptance criteria:**
+- Given I have a completed payment, when I submit a refund request, then the system records the request for support review.
+- Given a refund request is pending, when support approves it, then the system processes the refund and records the operation.
+- Given a refund request is rejected by support, when the decision is saved, then the request status changes to rejected.
+
+### US-28 (FR-28): View daily payment statistics**
+
+**Priority:** Could
+
+As an admin, I want to view daily totals of payments, fees earned, commissions paid and failures per biller, so that I can monitor the system's daily performance.
+
+**Acceptance criteria:**
+- Given payment records exist for a specific day, when I view the daily statistics, then the system displays the total number of payments.
+- Given fee and commission records exist, when I view the daily statistics, then the system displays the total fees earned and commissions paid.
+- Given payments exist for multiple billers, when I view the daily statistics, then the system displays the number of failed payments for each biller.
+
+---
 
 ## 5. Non-Functional Requirements
 
@@ -155,6 +252,31 @@ As a customer, I want to pay a bill from my wallet, so that I don't have to queu
 - Given the system is running against mock billers, when 100 payment requests are processed per second for one continuous minute, then the system sustains this throughput.
 
 **Measurement:** At least 100 payment requests per second for 60 seconds in a performance test.
+
+
+### NFR-3: Auditability**
+
+**Priority:** Must
+
+**Requirement:** The system must ensure that 100% of money movements have an audit record containing who performed the action, when it happened, and why.
+
+**Acceptance criteria:**
+- Given a money movement occurs, when the operation is completed, then an audit record is created with the responsible user, timestamp and reason.
+- Given multiple money movements occur, when the audit records are checked, then every money movement has a corresponding audit record.
+
+**Measurement:** 100% of money movements must have an audit record, verified through automated tests.
+
+### NFR-4: Testability**
+
+**Priority:** Must
+
+**Requirement:** The system must achieve at least 70% line coverage on domain logic.
+
+**Acceptance criteria:**
+- Given the domain logic has automated tests, when the test suite runs, then the system generates a line coverage report.
+- Given the coverage report is generated, when the domain logic coverage is measured, then it must be at least 70%.
+
+**Measurement:** At least 70% line coverage on domain logic, measured and reported through the CI pipeline.
 
 
 ## 6. Business Rules
