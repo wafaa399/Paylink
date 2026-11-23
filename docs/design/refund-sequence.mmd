@@ -1,0 +1,176 @@
+sequenceDiagram
+    autonumber
+    actor Customer
+    participant PL as PayLink System
+    participant RS as Refund Service
+    actor SE as Support Employee
+    participant WS as Wallet Service
+    participant LG as Ledger
+    participant AL as Audit Log
+
+    %% ===== Phase A: Refund Request Submission =====
+    Customer->>PL: submitRefundRequest(paymentId, reason)
+    activate PL
+    PL->>PL: customerId = authenticatedSession.customerId
+
+    alt Reason is missing or empty
+        PL-->>Customer: Error: Refund reason is required
+    else Reason provided
+        PL->>RS: createRefundRequest(paymentId, customerId, reason)
+        activate RS
+        RS->>RS: findPayment(paymentId)
+
+        alt Payment does not exist
+            RS-->>PL: Error: PAYMENT_NOT_FOUND
+            PL-->>Customer: Refund rejected: Payment not found
+        else Payment belongs to another customer
+            RS-->>PL: Error: PAYMENT_NOT_OWNED_BY_CUSTOMER
+            PL-->>Customer: Refund rejected: Invalid payment
+        else Payment status is not Completed
+            RS-->>PL: Error: PAYMENT_NOT_COMPLETED
+            PL-->>Customer: Refund rejected: Only Completed payments can be refunded
+        else Duplicate refund exists for this payment
+            RS-->>PL: Error: DUPLICATE_REFUND_REQUEST
+            PL-->>Customer: Refund rejected: Refund already requested or processed
+        else Payment is valid and eligible
+            RS->>RS: refundAmount = payment.amount (full refund, DECIMAL)
+            RS->>RS: beginTransaction()
+            RS->>RS: saveRefundRequest(status = Pending, refundAmount, reason, customerId)
+            Note right of RS: DB constraint: unique active refund per payment (Pending or Approved)
+
+            alt Unique constraint violated (concurrent duplicate submit)
+                RS->>RS: rollbackTransaction()
+                RS-->>PL: Error: DUPLICATE_REFUND_REQUEST
+                PL-->>Customer: Refund rejected: Refund already requested or processed
+            else Request saved
+                RS->>AL: recordAuditEvent(REFUND_REQUESTED, actorId = customerId, actorRole = Customer, timestamp, reason, refundId, paymentId, refundAmount)
+                Note right of AL: Written in the same transaction as the request
+                RS->>RS: commitTransaction()
+                RS-->>PL: refundRequestCreated(refundId, status = Pending)
+                PL-->>Customer: Refund request submitted (status: Pending)
+            end
+        end
+        deactivate RS
+    end
+    deactivate PL
+
+    %% ===== Phase B: Support Review =====
+    SE->>PL: reviewRefundRequest(refundId)
+    activate PL
+    PL->>PL: verifyAuthenticatedSession and role = Support Employee
+
+    alt Employee is not an authorized Support Employee
+        PL-->>SE: Error: ACCESS_DENIED
+    else Employee is authorized
+        PL->>RS: getRefundRequest(refundId)
+        activate RS
+        RS-->>PL: refundRequestDetails (status = Pending)
+        deactivate RS
+        PL-->>SE: Display refund request details
+    end
+    deactivate PL
+
+    SE->>PL: submitDecision(refundId, decision, decisionNote)
+    activate PL
+    PL->>PL: employeeId = authenticatedSession.employeeId
+    PL->>PL: verifyAuthenticatedSession and role = Support Employee
+
+    alt Employee is not an authorized Support Employee
+        PL-->>SE: Error: ACCESS_DENIED
+    else Employee is authorized
+        PL->>RS: processDecision(refundId, decision, decisionNote, employeeId)
+        activate RS
+        RS->>RS: loadRefundRequest(refundId)
+
+        alt Refund request is not Pending
+            RS-->>PL: Error: REFUND_NOT_PENDING
+            PL-->>SE: Decision failed: Request is no longer Pending
+        else Refund request is Pending
+            alt Decision = Rejected
+                RS->>RS: beginTransaction()
+                RS->>RS: transitionStatus(refundId, Pending to Rejected) conditional on status = Pending
+
+                alt 0 rows affected (already decided by another employee)
+                    RS->>RS: rollbackTransaction()
+                    RS-->>PL: Error: REFUND_NOT_PENDING
+                    PL-->>SE: Decision failed: Request is no longer Pending
+                else Status changed to Rejected
+                    RS->>AL: recordAuditEvent(REFUND_REJECTED, actorId = employeeId, actorRole = Support Employee, timestamp, reason = decisionNote, refundId, paymentId)
+                    RS->>RS: commitTransaction()
+                    Note over RS,WS: No money movement. Wallet, Ledger and Payment remain unchanged
+                    RS-->>PL: refundRejected(refundId)
+                    PL-->>Customer: Notification: Refund request rejected
+                    PL-->>SE: Decision recorded (Rejected)
+                end
+
+            else Decision = Approved
+                Note over RS,AL: ===== BEGIN ATOMIC REFUND TRANSACTION (txId) =====
+                RS->>RS: beginTransaction() returns txId
+                RS->>RS: transitionStatus(refundId, Pending to Approved) conditional on status = Pending
+                Note right of RS: Atomic conditional update takes a row lock, so only one approval can proceed
+
+                alt 0 rows affected (concurrent approval or decision)
+                    RS->>RS: rollbackTransaction(txId)
+                    RS-->>PL: Error: REFUND_NOT_PENDING
+                    PL-->>SE: Approval failed: Request was already processed
+                else Request claimed by this approval
+                    RS->>RS: revalidateRefundRequest(refundId)
+                    Note right of RS: Re-check: payment is Completed, owned by customer, no other active refund, refundAmount = payment.amount
+
+                    alt Re-validation fails
+                        RS->>RS: rollbackTransaction(txId)
+                        RS-->>PL: Error: REFUND_VALIDATION_FAILED
+                        PL-->>SE: Approval failed: Request is no longer valid
+                    else Re-validation succeeds
+                        RS->>WS: processRefundCredit(txId, refundId, paymentId, customerId, refundAmount)
+                        activate WS
+                        Note over WS,LG: Ledger is the source of truth. Wallet balance changes only from a ledger entry. Same txId, no separate commit
+                        WS->>LG: createLedgerEntry(txId, type = REFUND, refundId, paymentId, customerId, refundAmount, direction = CREDIT)
+                        activate LG
+                        Note right of LG: DB constraint: unique REFUND entry per refundId and per paymentId
+
+                        alt Ledger entry creation fails or violates constraint
+                            LG-->>WS: Error: LEDGER_FAILURE
+                        else Ledger entry created
+                            LG-->>WS: ledgerEntryCreated(ledgerEntryId)
+                        end
+                        deactivate LG
+
+                        alt Ledger failed
+                            WS-->>RS: Error: REFUND_TRANSACTION_FAILED
+                        else Ledger succeeded
+                            WS->>WS: applyLedgerEntryToWalletBalance(txId, customerId, ledgerEntryId)
+
+                            alt Wallet balance update fails
+                                WS-->>RS: Error: REFUND_TRANSACTION_FAILED
+                            else Wallet balance updated
+                                WS-->>RS: refundCredited(ledgerEntryId, newBalance)
+                            end
+                        end
+                        deactivate WS
+
+                        alt Any critical step fails (ledger, wallet, payment update, audit record, or commit)
+                            RS->>RS: rollbackTransaction(txId)
+                            Note over RS,PL: Rollback undoes ledger entry, wallet change, payment status and refund status. Refund returns to Pending
+                            RS->>AL: logEvent(REFUND_APPROVAL_FAILED, actorId = employeeId, actorRole = Support Employee, timestamp, reason = decisionNote, refundId, paymentId)
+                            Note right of AL: Written in a separate independent transaction so it survives the rollback
+                            RS-->>PL: Error: REFUND_PROCESSING_FAILED
+                            PL-->>SE: Approval failed: Refund was not processed, please retry
+                            Note over PL,Customer: No success notification is sent
+                        else All critical steps succeed
+                            RS->>RS: transitionPaymentStatus(txId, paymentId, Completed to Refunded) conditional on status = Completed
+                            RS->>AL: recordAuditEvent(txId, REFUND_APPROVED, actorId = employeeId, actorRole = Support Employee, timestamp, reason = decisionNote, refundId, paymentId, refundAmount, ledgerEntryId)
+                            Note right of AL: Audit record (or outbox row) is inside the same transaction, so money cannot commit without it
+                            RS->>RS: commitTransaction(txId)
+                            Note over RS,AL: ===== END ATOMIC REFUND TRANSACTION (committed) =====
+                            RS-->>PL: refundApproved(refundId, refundAmount)
+                            PL-->>Customer: Notification: Refund approved, amount credited to wallet
+                            PL-->>SE: Decision recorded (Approved)
+                        end
+                    end
+                end
+            end
+        end
+        deactivate RS
+    end
+    deactivate PL
