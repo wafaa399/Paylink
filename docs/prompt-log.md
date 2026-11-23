@@ -255,4 +255,7 @@ Generated an improved ERD with separate fee and limit configurations, clearer au
 **Verdict:** Fixed – The explanation described the required improvements, but the Mermaid code still needed to be regenerated to ensure that all the changes were actually implemented in the diagram.
 
 --------------------------------------------------------------------
-
+| 2026-11-23 | Marwan | Design – Use Case Diagram | ChatGPT (GPT-6) | Asked for a PlantUML use case diagram for PayLink, identifying the main actors, system use cases, and their relationships based on the project requirements. | Generated a use case diagram covering customers, agents, admins, support employees, billers, and notification providers, with the main system functionalities. | Accepted with review: checked the actors and use cases against the project 
+requirements and adjusted the diagram where needed. |
+------------------------------------------------------------------------
+| 2026-11-23 | Marwan | Design – Pay Bill Sequence Diagram | ChatGPT (GPT-6) | Asked for a PlantUML sequence diagram showing the complete bill payment flow, including validation, fee calculation, wallet hold, biller response, and success, failure, and timeout scenarios. | Generated a sequence diagram covering payment processing, idempotency, fraud checks, wallet operations, biller communication, notifications, and timeout retries. | Fixed: reviewed the flow against the project brief and ensured that the Unknown state keeps funds held while the system retries checking the biller status. |
