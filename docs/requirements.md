@@ -131,7 +131,119 @@ As a customer, I want to pay a bill from my wallet, so that I don't have to queu
 - Given my available balance is less than the total, when I confirm, then the payment is Rejected and no money is held.
 - Given the amount is below 5 EGP or above 10,000 EGP, when I try to pay, then it is rejected with a clear reason.
 
-*FR-10 to FR-19 are added below by the other team member.*
+### US-10 (FR-10): Prevent duplicate payment requests
+
+**Priority:** Must
+
+As a customer, I want repeated payment requests with the same idempotency key to return the original result, so that I am not charged twice if I retry a request.
+
+**Acceptance criteria:**
+- Given a payment request has already been processed with an idempotency key, when the same request is submitted again with that key, then the system returns the original payment result without creating another payment or charging the customer again.
+- Given the same idempotency key is used with a different payment request, when the request is submitted, then the system rejects it with a clear conflict message.
+
+### US-11 (FR-11): Enforce payment life cycle
+
+**Priority:** Must
+
+As the PayLink system, I want every payment to follow the defined life cycle, so that payments cannot move into invalid states.
+
+**Acceptance criteria:**
+- Given a payment is created, when its status changes, then the transition must follow the allowed transitions defined in section 2.5.
+- Given a payment is in a specific state, when an invalid transition is requested, then the system rejects the transition and keeps the previous state.
+- Given a payment reaches a final state, when another status update is attempted, then the system does not allow an invalid transition from that final state.
+
+### US-12 (FR-12): Hold funds before biller processing
+
+**Priority:** Must
+
+As a customer, I want the payment amount to be held in my wallet before the biller is called, so that my money is handled safely during payment processing.
+
+**Acceptance criteria:**
+- Given I confirm a payment and have enough available balance, when payment processing starts, then the required amount is held before the biller is called.
+- Given the biller confirms the payment, when the payment is completed, then the held amount is captured as a payment.
+- Given the payment fails, when the failure is confirmed, then the held amount is released back to my available balance.
+
+### US-13 (FR-13): Handle biller timeouts
+
+**Priority:** Must
+
+As a customer, I want a payment that times out to be marked as Unknown and checked again, so that I am not incorrectly charged or refunded while the biller result is uncertain.
+
+**Acceptance criteria:**
+- Given a biller does not respond within the configured 10-second timeout, when the timeout occurs, then the payment status changes to Unknown and the held funds remain held.
+- Given a payment is Unknown, when its scheduled retry time arrives, then the system queries the biller again according to the retry schedule of 1, 5 and 15 minutes.
+- Given the biller confirms the payment during a retry, when the response is received, then the payment is updated according to the allowed life-cycle transitions.
+- Given the biller confirms that the payment failed, when the response is received, then the payment is marked Failed and the held funds are released.
+
+### US-14 (FR-14): Process asynchronous biller callbacks
+
+**Priority:** Must
+
+As the PayLink system, I want to receive asynchronous callbacks from TopUpNet and ignore duplicate callbacks, so that a payment is processed only once.
+
+**Acceptance criteria:**
+- Given TopUpNet sends a valid payment callback, when PayLink receives it, then the system validates the callback and updates the payment status according to its result.
+- Given the same callback is received more than once, when a duplicate callback arrives, then the system ignores the duplicate and does not process the payment again.
+- Given a callback refers to an unknown payment, when it is received, then the system rejects it or records it for investigation without changing another payment.
+
+### US-15 (FR-15): Support multiple biller integrations
+
+**Priority:** Must
+
+As a PayLink customer, I want to pay bills through different billers, so that I can use electricity, water and mobile top-up services through one platform.
+
+**Acceptance criteria:**
+- Given ElectroCo, AquaCo and TopUpNet are configured, when a customer uses their services, then PayLink can process payments through all three billers.
+- Given each biller uses a different communication format, when PayLink sends a payment request, then the correct integration handles the biller's required format.
+- Given a new supported biller is configured, when the system processes a payment for it, then the existing biller integrations continue to work.
+
+### US-16 (FR-16): Calculate payment fees
+
+**Priority:** Must
+
+As a customer, I want the correct service fee to be calculated before paying, so that I know the full amount that will be deducted from my wallet.
+
+**Acceptance criteria:**
+- Given an electricity or water bill, when the fee is calculated, then the service fee is 2.50 EGP.
+- Given a mobile top-up, when the fee is calculated, then the fee is 1.5% of the amount with a minimum of 1 EGP.
+- Given an internet bill, when the fee is calculated, then the fee is 2 EGP for amounts up to 200 EGP and 4 EGP for amounts above 200 EGP.
+- Given an active promotion applies to a biller, when the fee is calculated during the promotion period, then the service fee is 0 EGP.
+- Given any fee is calculated, when the total is displayed or charged, then exact decimal arithmetic is used.
+
+### US-17 (FR-17): Pay on behalf of a customer
+
+**Priority:** Should
+
+As an agent, I want to pay a bill on behalf of a customer and earn a commission, so that I can provide payment services and receive commission for completed payments.
+
+**Acceptance criteria:**
+- Given an authorized agent has a customer and bill details, when the agent confirms the payment, then the system records the agent and customer against the payment.
+- Given an agent's payment is completed, when the commission is calculated, then the agent receives 40% of the service fee.
+- Given an agent's payment fails, when the payment is processed, then no commission is credited.
+
+### US-18 (FR-18): Enforce payment limits
+
+**Priority:** Must
+
+As a customer, I want payments above my single-payment or daily limit to be rejected with a clear reason, so that I understand why I cannot complete the payment.
+
+**Acceptance criteria:**
+- Given a payment amount is above the single-payment limit of 10,000 EGP, when I submit it, then the system rejects it and explains that the single-payment limit was exceeded.
+- Given my daily payments exceed my verification-level limit, when I submit another payment, then the system rejects it and explains that the daily limit was exceeded.
+- Given I am a Basic customer, when my daily limit is checked, then the limit is 5,000 EGP.
+- Given I am a Verified customer, when my daily limit is checked, then the limit is 30,000 EGP.
+
+### US-19 (FR-19): Block accounts for excessive payment attempts
+
+**Priority:** Should
+
+As the PayLink system, I want to block an account that makes more than 5 payments within 60 seconds, so that suspicious payment activity can be restricted.
+
+**Acceptance criteria:**
+- Given an account makes 5 payments within 60 seconds, when the fifth payment is submitted, then the account is not blocked by this rule.
+- Given an account makes more than 5 payments within 60 seconds, when the sixth payment is submitted, then the system blocks the account for 10 minutes.
+- Given an account is blocked by this rule, when it attempts another payment during the 10-minute period, then the payment is rejected with a clear reason.
+- Given the 10-minute blocking period has ended, when the customer attempts a payment, then the system allows the request if no other restriction applies.
 
 ### US-20 (FR-20): Search payment by reference**
 
@@ -277,6 +389,30 @@ As an admin, I want to view daily totals of payments, fees earned, commissions p
 - Given the coverage report is generated, when the domain logic coverage is measured, then it must be at least 70%.
 
 **Measurement:** At least 70% line coverage on domain logic, measured and reported through the CI pipeline.
+
+### NFR-5: Resilience
+
+**Priority:** Must
+
+**Requirement:** The system must continue processing payments through available billers when another biller is unavailable.
+
+**Acceptance criteria:**
+- Given ElectroCo is unavailable, when a customer submits a payment through AquaCo, then the AquaCo payment is processed normally.
+- Given one biller experiences a timeout or failure, when payments are submitted to other available billers, then those payments are not affected by the unavailable biller.
+
+**Measurement:** With one mock biller unavailable, successful payments through the other available mock billers must continue without being blocked by the unavailable integration.
+
+### NFR-6: Modifiability
+
+**Priority:** Must
+
+**Requirement:** Adding a new biller must require changes only to the Biller Integration module and its configuration.
+
+**Acceptance criteria:**
+- Given a new biller needs to be added, when its integration and configuration are implemented, then the existing payment processing, wallet and fee modules do not need to be modified.
+- Given the new biller is integrated, when its payment flow is tested, then the existing billers continue to work without changes.
+
+**Measurement:** A new biller can be added by changing only the Biller Integration module and configuration, without modifying existing modules.
 
 
 ## 6. Business Rules
