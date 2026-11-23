@@ -3,5 +3,256 @@
 | Date | Author | Stage | Tool and model | Prompt | Summary of answer | Verdict |
 |---|---|---|---|---|---|---|
 | 2026-11-22 | wafaa  | Design | Claude | Asked for a PlantUML domain class diagram for PayLink with Wallet available/held balance, ledger, Hold, Payment state, BillerAdapter and FeeStrategy. | Generated an initial domain class diagram containing the main classes, enums and interfaces, but some required elements were missing. | Fixed: my first draft was missing Hold, Agent, Commission, FeeRule, AuditLog, Notification and SettlementFile and used String for states. I completed it, kept my own BillInquiry and TopUp classes, and changed Decimal to BigDecimal. |
+
+
+------------------------
+
 | 2026-11-22 | wafaa | Design | Claude | Asked for a PlantUML state diagram using exactly the transitions in section 2.5. | State diagram with 9 transitions and 3 final states. | Fixed: restyled the diagram (colours, layout, note on UNKNOWN) and checked all 9 transitions and 3 final states against section 2.5. |
+
+------------------------
+
+
 | 2026-11-22 | wafaa | Requirements | ChatGPT (GPT-6) | Asked for help organizing the PayLink requirements document and improving the Problem Summary, Project Scope, and Stakeholders sections while keeping the content simple and clear. | Helped structure the requirements document and suggested clearer wording for the Problem Summary and descriptions of the project scope and stakeholders. | Accepted with edits: reviewed the suggestions, adjusted the wording to match my understanding of the project, and added the content to my requirements document. |
+
+------------------------
+
+**Date:** 2026-11-23
+
+**Author:** Mohamed
+
+**Stage:** Design – Refund Sequence Diagram
+
+**Tool and model:** Claude
+
+**Prompt:**
+
+I am working on Phase 1 of a university project called PayLink, a digital bill payment platform.
+
+I need you to generate a Sequence Diagram using Mermaid syntax for the following use case:
+
+Refund a Completed Payment.
+
+### Business Rules
+
+1. A customer can request a refund for a payment whose current status is Completed.
+2. The customer must provide a reason for the refund request.
+3. The system must verify that the payment exists, belongs to the requesting customer, and has the status Completed.
+4. The system creates a refund request with status Pending.
+5. A support employee reviews the refund request and can either approve or reject it.
+6. If the request is rejected, its status becomes Rejected, and no money is refunded.
+7. If the request is approved:
+   - The system validates the refund request again.
+   - The refund amount is credited back to the customer's wallet.
+   - A corresponding refund ledger entry is created.
+   - The payment status changes from Completed to Refunded.
+   - The refund operation is recorded in the audit log.
+   - The refund request status becomes Approved.
+8. The system must prevent duplicate refunds for the same payment.
+9. All money movements must be recorded in the ledger and audit log.
+10. The system must use accurate decimal monetary values, not floating-point calculations.
+
+### Participants
+
+- Customer
+- PayLink System
+- Refund Service
+- Support Employee
+- Wallet Service
+- Ledger
+- Audit Log
+
+### Diagram Requirements
+
+- Start with the customer submitting a refund request.
+- Show the system validating the payment and customer ownership.
+- Show the refund request being saved as Pending.
+- Show the support employee reviewing the request.
+- Use an alt block to represent the Approved and Rejected scenarios.
+- In the Approved scenario, show the wallet credit, ledger entry creation, payment status update, and audit logging.
+- In the Rejected scenario, show the request status update without any money movement.
+- Include error handling for invalid payments, payments that are not Completed, and duplicate refund requests.
+- Use clear activation and deactivation where appropriate.
+- Keep the diagram consistent with the business rules above.
+
+### Output
+
+Return only the Mermaid sequence diagram code inside a Mermaid code block.
+
+Do not generate an image or explain the diagram.
+
+After generating the code, briefly check whether all business rules are represented correctly.
+
+**Summary of answer:**
+
+Generated an initial Mermaid sequence diagram covering customer refund submission, payment validation, support review, approval and rejection scenarios, wallet credit, ledger entry creation, and audit logging.
+
+**Verdict:** Fixed – The initial diagram had issues with wallet and ledger consistency, transaction failure handling, support authorization, and authenticated customer identity. These issues required further refinement.
+
+
+-------------------------------
+
+
+**Date:** 2026-11-23
+
+**Author:** Mohamed
+
+**Stage:** Design – Refund Sequence Diagram Refinement
+
+**Tool and model:** Claude
+
+**Prompt:**
+
+Please revise the sequence diagram you just generated. Keep the existing structure, participants, phases, and business rules. Do not redesign it from scratch.
+
+Make only the following corrections:
+
+1. **Wallet and Ledger consistency:**
+   - Do not increase the wallet balance before creating the ledger entry.
+   - The Ledger must remain the source of truth for wallet balance changes.
+   - Let the Wallet Service coordinate the refund ledger entry creation and the wallet balance update within one atomic database transaction.
+   - If any critical operation fails, roll back the transaction to prevent inconsistent balances or partial refunds.
+
+2. **Full refund:**
+   - Explicitly show that `refundAmount = payment.amount`, since this use case represents a full refund.
+   - Do not introduce partial refunds.
+
+3. **Support authorization:**
+   - Verify that the employee is an authorized Support Employee before allowing them to review or decide on a refund request.
+   - Verify that the request is still `Pending` before processing the decision.
+
+4. **Failure handling:**
+   - Add an alternative flow for Wallet Service, Ledger, or database transaction failures.
+   - In case of failure, do not mark the refund request as `Approved`, do not change the payment status to `Refunded`, and do not notify the customer that the refund succeeded.
+   - Show the rollback behavior.
+
+5. **Customer identity:**
+   - Obtain `customerId` from the authenticated session rather than trusting a customer-supplied value.
+
+6. **Audit Log:**
+   - Ensure the audit record includes who performed the action, when, why, the payment and refund references, and the amount and ledger entry reference when applicable.
+
+7. **Activation and Deactivation:**
+   - Review all activation and deactivation statements. Make sure participants are deactivated correctly in every branch, including error branches.
+
+Important: Keep the agreed business rule that a refund can be requested for a `Completed` payment, and that an approved refund changes its status from `Completed` to `Refunded`.
+
+Return the complete updated Mermaid sequence diagram in a Mermaid code block, followed by a brief summary of the corrections. Do not provide a new prompt.
+
+**Summary of answer:**
+
+Generated the final Mermaid sequence diagram with authenticated customer identity, support employee authorization, full refund amount handling, ledger-based wallet updates, atomic transaction handling, rollback scenarios, duplicate refund prevention, and audit logging.
+
+**Verdict:** Accepted – The revised sequence diagram addressed the identified issues and included the required business rules and error-handling scenarios. The final diagram was accepted as the completed version.
+
+
+----------------------------------
+
+
+**Date:** 2026-11-22
+
+**Author:** Mohamed
+
+**Stage:** Design – ER Diagram Initial Version
+
+**Tool and model:** Claude
+
+**Prompt:**
+
+I am working on Phase 1 of a university software engineering project called PayLink, a digital bill payment system.
+
+I need you to generate the Entity Relationship Diagram (ERD) for this project using Mermaid ER diagram syntax.
+
+I will provide the project requirements below. Your task is to translate these requirements into a database design, not to redesign the business requirements.
+
+### Project requirements
+
+The system supports:
+
+- Customers who own wallets.
+- Billers such as ElectroCo, AquaCo, and TopUpNet.
+- Customers can pay bills using their wallets.
+- Every wallet balance change must be recorded as a ledger entry.
+- Wallet balances must be derived from ledger entries, not treated as the only source of financial truth.
+- Payments have the following states: Initiated, FundsHeld, SentToBiller, Completed, Failed, Unknown, Rejected, and Refunded.
+- A payment can have payment events to maintain its status history.
+- A timeout changes the payment status to Unknown. The held money must not be automatically refunded.
+- A failed payment is refunded.
+- The system supports searching for payments using their references and viewing payment history.
+- Customers receive SMS and push notifications when payments succeed or fail.
+- Failed notifications are retried up to three times before being marked as undelivered.
+- Admins can manage fees and limits without redeploying the application.
+- Every money movement and administrative action must have an audit record containing who performed it, when, and why.
+- The system supports daily reconciliation reports based on settlement files.
+- Customers can request refunds for completed payments, and support staff approve these requests.
+- Admins can view daily statistics, including payment counts, fees, commissions, and failures per biller.
+
+### Your task
+
+1. Identify the database entities required to support these requirements.
+2. Define the important attributes for each entity.
+3. Clearly mark primary keys (PK) and foreign keys (FK).
+4. Define the relationships and cardinalities between entities.
+5. Include the entities needed for wallets, ledger entries, payments, payment history, billers, notifications, notification attempts, audit logs, refund requests, settlement files, reconciliation, fees, and commissions.
+6. Make sure the design supports financial accuracy, auditability, and payment tracking.
+7. Use appropriate database types conceptually. Monetary values must use DECIMAL, never FLOAT.
+8. Do not add unnecessary entities or features that are not supported by the requirements.
+
+### Output format
+
+First, briefly list the entities you decided to include and explain their purpose.
+
+Then provide one complete Mermaid ER diagram code block using `erDiagram` syntax.
+
+The code must be valid and ready to paste directly into Mermaid Live Editor.
+
+Do not use PlantUML or SQL.
+
+After the code, briefly explain any assumptions you had to make.
+
+If a requirement is ambiguous or contradictory, point it out instead of silently making a decision.
+
+**Summary of answer:**
+
+Generated an initial ERD containing the main entities, attributes, primary keys, foreign keys, and relationships needed for PayLink. The response also identified several assumptions and ambiguities in the requirements.
+
+**Verdict:** Fixed – The initial design needed further refinement, especially around notification retries, audit log actors, wallet balance handling, ledger entries, payment amounts, and the separation of fee configuration from transaction limits.
+
+-----------------------------------
+
+
+**Date:** 2026-11-23
+
+**Author:** Mohamed
+
+**Stage:** Design – ER Diagram Refinement
+
+**Tool and model:** Claude
+
+**Prompt:**
+
+Review your previous PayLink ERD and improve it without redesigning everything from scratch.
+
+Please address these points:
+
+1. Clarify the notification retry logic and distinguish between total attempts and retries.
+2. Improve the AUDIT_LOG actor relationships so customer, admin, and system actions are represented clearly.
+3. Review whether FEE_CONFIG should be separated from transaction limits.
+4. Clarify how HOLD, RELEASE, DEBIT, and REFUND ledger entries affect wallet balances without double-counting.
+5. Clarify the relationship between payment amount, fees, and the total amount deducted from the wallet.
+6. Preserve the payment states and business rules from the original requirements.
+7. Do not silently resolve the conflict between refunding completed payments and the stated payment lifecycle. Mention it as an unresolved requirement.
+
+Keep the design as simple as possible and avoid unnecessary entities.
+
+Return the complete corrected Mermaid ER diagram in one valid code block, ready to paste into Mermaid Live Editor.
+
+Also provide a short list of the changes you made.
+
+**Summary of answer:**
+
+Generated an improved ERD with separate fee and limit configurations, clearer audit actors, updated wallet balance fields, signed ledger deltas, and separated payment amounts. It also clarified notification retry counting and documented unresolved requirements.
+
+**Verdict:** Fixed – The explanation described the required improvements, but the Mermaid code still needed to be regenerated to ensure that all the changes were actually implemented in the diagram.
+
+--------------------------------------------------------------------
+
