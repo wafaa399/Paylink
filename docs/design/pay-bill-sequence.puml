@@ -1,0 +1,85 @@
+@startuml
+autonumber
+
+actor Customer
+participant "PayLink API" as API
+participant "Payment Processing" as Payment
+participant "Fraud Checks" as Fraud
+participant "Fees Service" as Fees
+participant "Wallet" as Wallet
+participant "Biller Integration" as Integration
+participant "ElectroCo" as Biller
+participant "Notification Service" as Notification
+
+Customer -> API: Submit bill payment request
+API -> Payment: Process payment request
+
+Payment -> Payment: Check idempotency key
+
+alt Duplicate request
+    Payment --> API: Return original payment result
+    API --> Customer: Display original result
+else New request
+    Payment -> Fraud: Validate account and payment limits
+    Fraud --> Payment: Validation result
+
+    alt Fraud check fails or insufficient funds
+        Payment -> Payment: Set status to Rejected
+        Payment --> API: Payment rejected with reason
+        API --> Customer: Display rejection reason
+    else Validation succeeds
+        Payment -> Fees: Calculate service fee
+        Fees --> Payment: Return fee and total amount
+
+        Payment -> Wallet: Hold total amount
+        Wallet --> Payment: Funds held successfully
+
+        Payment -> Integration: Send payment request
+        Integration -> Biller: Pay bill with unique reference
+
+        alt Biller confirms within timeout
+            Biller --> Integration: Payment confirmed
+            Integration --> Payment: Success response
+            Payment -> Wallet: Capture held funds
+            Payment -> Payment: Set status to Completed
+            Payment -> Notification: Send SMS and push notification
+            Notification --> Customer: Payment receipt
+            Payment --> API: Payment completed
+            API --> Customer: Display success
+
+        else Biller refuses payment
+            Biller --> Integration: Payment refused
+            Integration --> Payment: Failure response
+            Payment -> Payment: Set status to Failed
+            Payment -> Wallet: Release held funds
+            Payment -> Notification: Send failure notification
+            Notification --> Customer: Payment failure message
+            Payment --> API: Payment failed
+            API --> Customer: Display failure reason
+
+        else Biller does not respond within 10 seconds
+            Payment -> Payment: Set status to Unknown
+            Payment --> API: Payment is being processed
+            API --> Customer: Display processing message
+
+            loop Re-query up to 3 times after 1, 5 and 15 minutes
+                Payment -> Integration: Re-query payment status
+                Integration -> Biller: Check payment reference
+                Biller --> Integration: Return payment status
+                Integration --> Payment: Return status
+
+                alt Biller confirms payment
+                    Payment -> Wallet: Capture held funds
+                    Payment -> Payment: Set status to Completed
+                    break
+                else Biller confirms failure
+                    Payment -> Wallet: Release held funds
+                    Payment -> Payment: Set status to Failed
+                    break
+                end
+            end
+        end
+    end
+end
+
+@enduml
