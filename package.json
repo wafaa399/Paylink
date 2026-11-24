@@ -1,0 +1,38 @@
+{
+  "name": "paylink",
+  "version": "1.0.0",
+  "description": "PayLink is a bill-payment and wallet backend for Egypt. Customers pay utility bills (electricity, water, mobile top-up, internet) from a digital wallet, through an app or at agents' shops. The system keeps balances exact, handles biller failures and timeouts safely, and makes it easy to add new billers.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "node --test",
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "lint": "eslint .",
+    "build": "node --check src/server.js && node --check src/app.js && node --check src/db.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wafaa399/Paylink.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/wafaa399/Paylink/issues"
+  },
+  "homepage": "https://github.com/wafaa399/Paylink#readme",
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "eslint": "^10.15.0",
+    "globals": "^17.14.0",
+    "supertest": "^7.3.2"
+  }
+}
