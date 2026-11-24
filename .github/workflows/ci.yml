@@ -9,8 +9,8 @@ on:
       - main
 
 jobs:
-  test:
-    name: Backend Tests
+  build-lint-test:
+    name: Build, Lint and Test
     runs-on: ubuntu-latest
 
     steps:
@@ -27,6 +27,14 @@ jobs:
       - name: Install Dependencies
         working-directory: backend
         run: npm ci
+
+      - name: Build
+        working-directory: backend
+        run: npm run build
+
+      - name: Lint
+        working-directory: backend
+        run: npm run lint
 
       - name: Run Tests with Coverage
         working-directory: backend
