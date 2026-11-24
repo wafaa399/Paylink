@@ -442,4 +442,5 @@ As an admin, I want to view daily totals of payments, fees earned, commissions p
 | 4 | Is the fee charged on a Rejected or Failed payment? | No, the whole held amount is released | A customer should not pay for a failed payment |
 | 5 | Does a top-up by an agent have a fee? | No | The brief defines fees for bill payments only |
 | 6 | Is the phone number or email the unique login? | Phone number | Mobile-first context in Egypt |
+| 7 | Does an approved refund of a Completed payment change its status to Refunded? | No. The payment stays Completed; the refund is tracked by the refund request (Approved) and a REFUND ledger entry. | Section 2.5 makes Completed final, and FR-11 allows no other transitions. |
 
