@@ -89,7 +89,7 @@ erDiagram
         decimal fee_amount "charged to customer on top of bill_amount"
         decimal total_amount "bill_amount plus fee_amount, held and debited from wallet"
         decimal commission_amount "earned from biller, not deducted from wallet"
-        varchar status "Initiated or FundsHeld or SentToBiller or Completed or Failed or Unknown or Rejected or Refunded"
+        varchar status "Initiated or FundsHeld or SentToBiller or Completed or Failed or Unknown or Rejected or Refunded (only after Failed)"
         varchar failure_reason
         datetime created_at
         datetime updated_at
@@ -111,7 +111,7 @@ erDiagram
         bigint reviewed_by FK "admin_id, nullable until reviewed"
         decimal amount
         varchar reason
-        varchar status "Pending or Approved or Rejected"
+       varchar status "Pending or Approved or Rejected"
         varchar review_note
         datetime requested_at
         datetime reviewed_at
