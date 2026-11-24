@@ -8,7 +8,7 @@ This repository is our year-work project: from requirements to a locally deploye
 
 - wafaa399
 - mfsawaf
-- [Name 3]
+- maromarwanadel1-cpu
 
 ## Technology
 
