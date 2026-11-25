@@ -27,20 +27,52 @@ This repository is our year-work project: from requirements to a locally deploye
 | Payment state diagram | [`docs/design/payment-state.puml`](docs/design/payment-state.puml) |
 | Other diagrams (use-case, sequence, ER) | `docs/design/` |
 | Prompt log | [`docs/prompt-log.md`](docs/prompt-log.md) |
-
 ## How to run
 
-> Coming soon: the Docker setup is being finished by the DevOps part of the team.
+The project uses Docker Compose to run the PayLink backend and PostgreSQL database.
 
-Once ready, the system will start with:
+### Prerequisites
+- Docker
+- Docker Compose
 
-```
+### Steps
+
+```bash
 git clone https://github.com/wafaa399/Paylink.git
 cd Paylink
-docker compose up
+cp .env.example .env
+docker compose up --build
 ```
 
-Then check that the application is running at `http://localhost:8080/actuator/health`.
+The application will be available at:
+
+`http://localhost:3000`
+
+To check the application and database connection, open:
+
+`http://localhost:3000/health`
+
+Expected response:
+
+```json
+{
+  "status": "OK",
+  "application": "PayLink",
+  "database": "Connected"
+}
+```
+
+To stop the containers:
+
+```bash
+docker compose down
+```
+
+## Working rules
+
+- No direct pushes to `main`: work on a branch and open a pull request.
+- A teammate reviews every pull request before it is merged.
+- If AI wrote more than half of a change, the tool is named in the commit message.
 
 ## Working rules
 
