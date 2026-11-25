@@ -1,6 +1,7 @@
 erDiagram
     CUSTOMER ||--o{ WALLET : owns
     CUSTOMER ||--o{ PAYMENT : makes
+    CUSTOMER |o--o{ PAYMENT : "agent for"
     CUSTOMER ||--o{ NOTIFICATION : receives
     CUSTOMER ||--o{ REFUND_REQUEST : submits
     CUSTOMER |o--o{ AUDIT_LOG : "acts as customer"
@@ -30,11 +31,15 @@ erDiagram
     SETTLEMENT_FILE ||--o| RECONCILIATION_REPORT : "reconciled by"
     RECONCILIATION_REPORT ||--o{ RECONCILIATION_ITEM : contains
 
-    CUSTOMER {
+       CUSTOMER {
         bigint customer_id PK
         varchar full_name
         varchar email UK
         varchar phone UK
+        varchar customer_type "CUSTOMER or AGENT"
+        varchar verification_level "BASIC or VERIFIED"
+        varchar account_status "ACTIVE or BLOCKED"
+        datetime blocked_until "nullable, set by the velocity rule"
         datetime created_at
     }
 
@@ -88,9 +93,14 @@ erDiagram
         decimal bill_amount "amount the biller receives"
         decimal fee_amount "charged to customer on top of bill_amount"
         decimal total_amount "bill_amount plus fee_amount, held and debited from wallet"
-        decimal commission_amount "earned from biller, not deducted from wallet"
+        decimal commission_amount "agent commission (40% of fee), credited to the agent's wallet on completion"
         varchar status "Initiated or FundsHeld or SentToBiller or Completed or Failed or Unknown or Rejected or Refunded (only after Failed)"
         varchar failure_reason
+        varchar idempotency_key UK "same key returns the original payment"
+        varchar request_hash "detects same key with a different request"
+        bigint agent_id FK "nullable, customer_id of the agent who paid"
+        int retry_count "Unknown re-queries done, max 3"
+        datetime next_retry_at "nullable"
         datetime created_at
         datetime updated_at
     }
