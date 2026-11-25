@@ -1,5 +1,3 @@
-<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/6995848d-acc0-4d28-9898-90004be83460" /># PayLink - Requirements Document
-
 ## 1. Problem Summary
 PayLink is a digital wallet and bill payment platform in Egypt. It allows customers to pay utility bills such as electricity, water, mobile, and internet using their wallet balance, either through a mobile app or at authorized agents' shops. This saves customers the time and effort of visiting billers' offices. PayLink earns revenue by charging a small service fee on each payment.
 
