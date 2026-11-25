@@ -12,11 +12,11 @@ This repository is our year-work project: from requirements to a locally deploye
 
 ## Technology
 
-- Java with Spring Boot
-- [PostgreSQL, confirm with team]
-- Docker and docker compose
+- JavaScript (Node.js / Express & NestJS)
+- PostgreSQL
+- Docker and Docker Compose
 - GitHub Actions (CI/CD)
-- PlantUML (diagrams)
+- Mermaid / PlantUML (diagrams)
 
 ## Project status: Phase 1 (requirements, design, DevOps foundation)
 
