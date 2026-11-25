@@ -2,7 +2,15 @@ const globals = require("globals");
 
 module.exports = [
     {
-        files: ["**/*.js"],
+        ignores: [
+            "**/node_modules/**",
+            "**/backend/**",
+            "**/dist/**",
+            "**/coverage/**"
+        ]
+    },
+    {
+        files: ["src/**/*.js", "tests/**/*.js"],
         languageOptions: {
             ecmaVersion: "latest",
             sourceType: "commonjs",
