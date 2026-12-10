@@ -1,45 +1,57 @@
 erDiagram
-    CUSTOMER ||--o{ WALLET : owns
+    CUSTOMER ||--o| WALLET : owns
     CUSTOMER ||--o{ PAYMENT : makes
     CUSTOMER |o--o{ PAYMENT : "agent for"
     CUSTOMER ||--o{ NOTIFICATION : receives
     CUSTOMER ||--o{ REFUND_REQUEST : submits
     CUSTOMER |o--o{ AUDIT_LOG : "acts as customer"
+
     ADMIN_USER |o--o{ AUDIT_LOG : "acts as admin"
-    ADMIN_USER |o--o{ REFUND_REQUEST : reviews
+    ADMIN_USER ||--o{ REFUND_REQUEST : reviews
     ADMIN_USER ||--o{ FEE_CONFIG : manages
     ADMIN_USER ||--o{ LIMIT_CONFIG : manages
+
     WALLET ||--o{ LEDGER_ENTRY : records
     WALLET ||--o{ PAYMENT : funds
+
     BILLER ||--o{ PAYMENT : receives
+    BILLER ||--o{ BILLER_SERVICE : offers
     BILLER ||--o{ COMMISSION_RATE : has
     BILLER |o--o{ FEE_CONFIG : "optional override"
     BILLER |o--o{ LIMIT_CONFIG : "optional override"
     BILLER ||--o{ SETTLEMENT_FILE : sends
+
+    BILLER_SERVICE ||--o{ SERVICE_INPUT_FIELD : requires
+
     FEE_CONFIG |o--o{ PAYMENT : "applied to"
+    FEE_CONFIG ||--o{ FEE_TIER : contains
     COMMISSION_RATE |o--o{ PAYMENT : "applied to"
+
     PAYMENT ||--o{ PAYMENT_EVENT : "has history"
     PAYMENT |o--o{ LEDGER_ENTRY : causes
     PAYMENT ||--o{ NOTIFICATION : triggers
     PAYMENT ||--o{ REFUND_REQUEST : "may have"
     PAYMENT |o--o{ RECONCILIATION_ITEM : "matched in"
     PAYMENT |o--o{ AUDIT_LOG : "audited by"
+
     REFUND_REQUEST |o--o{ LEDGER_ENTRY : "may produce"
     REFUND_REQUEST |o--o{ AUDIT_LOG : "audited by"
     LEDGER_ENTRY |o--o{ AUDIT_LOG : "audited by"
+
     NOTIFICATION ||--o{ NOTIFICATION_ATTEMPT : "has attempts"
+
     SETTLEMENT_FILE ||--o| RECONCILIATION_REPORT : "reconciled by"
     RECONCILIATION_REPORT ||--o{ RECONCILIATION_ITEM : contains
 
-       CUSTOMER {
+    CUSTOMER {
         bigint customer_id PK
         varchar full_name
         varchar email UK
         varchar phone UK
-        varchar customer_type "CUSTOMER or AGENT"
-        varchar verification_level "BASIC or VERIFIED"
-        varchar account_status "ACTIVE or BLOCKED"
-        datetime blocked_until "nullable, set by the velocity rule"
+        varchar customer_type
+        varchar verification_level
+        varchar account_status
+        datetime blocked_until
         datetime created_at
     }
 
@@ -47,16 +59,16 @@ erDiagram
         bigint admin_id PK
         varchar full_name
         varchar email UK
-        varchar role "ADMIN or SUPPORT"
+        varchar role
         datetime created_at
     }
 
     WALLET {
         bigint wallet_id PK
-        bigint customer_id FK
+        bigint customer_id FK, UK
         varchar currency
-        decimal cached_available_balance "cache only, rebuildable from ledger"
-        decimal cached_held_balance "cache only, rebuildable from ledger"
+        decimal cached_available_balance
+        decimal cached_held_balance
         varchar status
         datetime created_at
     }
@@ -64,14 +76,15 @@ erDiagram
     LEDGER_ENTRY {
         bigint ledger_entry_id PK
         bigint wallet_id FK
-        bigint payment_id FK "nullable"
-        bigint refund_request_id FK "nullable"
-        varchar entry_type "HOLD or RELEASE or DEBIT or REFUND"
-        decimal available_delta "signed change to spendable money"
-        decimal held_delta "signed change to reserved money"
+        bigint payment_id FK
+        bigint refund_request_id FK
+        varchar idempotency_key UK
+        varchar entry_type
+        decimal available_delta
+        decimal held_delta
         varchar description
-        datetime created_at "append only"
-    }
+        datetime created_at
+}
 
     BILLER {
         bigint biller_id PK
@@ -81,26 +94,47 @@ erDiagram
         datetime created_at
     }
 
+    BILLER_SERVICE {
+        bigint service_id PK
+        bigint biller_id FK
+        varchar service_name
+        varchar service_code
+        varchar description
+        varchar status
+        datetime created_at
+    }
+
+    SERVICE_INPUT_FIELD {
+        bigint field_id PK
+        bigint service_id FK
+        varchar field_name
+        varchar field_label
+        varchar data_type
+        boolean is_required
+        varchar validation_rule
+        int display_order
+    }
+
     PAYMENT {
         bigint payment_id PK
         varchar payment_reference UK
         bigint customer_id FK
         bigint wallet_id FK
         bigint biller_id FK
-        bigint fee_config_id FK "nullable, fee rule applied"
-        bigint commission_rate_id FK "nullable, rate applied"
+        bigint fee_config_id FK
+        bigint commission_rate_id FK
         varchar biller_account_ref
-        decimal bill_amount "amount the biller receives"
-        decimal fee_amount "charged to customer on top of bill_amount"
-        decimal total_amount "bill_amount plus fee_amount, held and debited from wallet"
-        decimal commission_amount "agent commission (40% of fee), credited to the agent's wallet on completion"
-        varchar status "Initiated or FundsHeld or SentToBiller or Completed or Failed or Unknown or Rejected or Refunded (only after Failed)"
+        decimal bill_amount
+        decimal fee_amount
+        decimal total_amount
+        decimal commission_amount
+        varchar status
         varchar failure_reason
-        varchar idempotency_key UK "same key returns the original payment"
-        varchar request_hash "detects same key with a different request"
-        bigint agent_id FK "nullable, customer_id of the agent who paid"
-        int retry_count "Unknown re-queries done, max 3"
-        datetime next_retry_at "nullable"
+        varchar idempotency_key UK
+        varchar request_hash
+        bigint agent_id FK
+        int retry_count
+        datetime next_retry_at
         datetime created_at
         datetime updated_at
     }
@@ -108,7 +142,7 @@ erDiagram
     PAYMENT_EVENT {
         bigint event_id PK
         bigint payment_id FK
-        varchar from_status "nullable for first event"
+        varchar from_status
         varchar to_status
         varchar reason
         datetime occurred_at
@@ -118,10 +152,10 @@ erDiagram
         bigint refund_request_id PK
         bigint payment_id FK
         bigint customer_id FK
-        bigint reviewed_by FK "admin_id, nullable until reviewed"
+        bigint reviewed_by FK
         decimal amount
         varchar reason
-       varchar status "Pending or Approved or Rejected"
+        varchar status
         varchar review_note
         datetime requested_at
         datetime reviewed_at
@@ -131,50 +165,58 @@ erDiagram
         bigint notification_id PK
         bigint customer_id FK
         bigint payment_id FK
-        varchar channel "SMS or PUSH"
-        varchar event_type "PAYMENT_SUCCESS or PAYMENT_FAILURE"
+        varchar channel
+        varchar event_type
         varchar message
-        varchar status "Pending or Delivered or Undelivered"
+        varchar status
         datetime created_at
     }
 
     NOTIFICATION_ATTEMPT {
         bigint attempt_id PK
         bigint notification_id FK
-        int attempt_number "1 is initial send, 2 to 4 are retries 1 to 3, unique per notification"
-        varchar result "Success or Failure"
+        int attempt_number
+        varchar result
         varchar error_message
         datetime attempted_at
     }
 
     FEE_CONFIG {
         bigint fee_config_id PK
-        bigint biller_id FK "nullable, null means global fee"
-        bigint created_by FK "admin_id"
-        varchar fee_type "FLAT or PERCENT"
+        bigint biller_id FK
+        bigint created_by FK
+        varchar fee_type
         decimal fee_value
         datetime effective_from
-        datetime effective_to "nullable"
+        datetime effective_to
+    }
+
+    FEE_TIER {
+        bigint fee_tier_id PK
+        bigint fee_config_id FK
+        decimal min_amount
+        decimal max_amount
+        decimal fee_amount
     }
 
     LIMIT_CONFIG {
         bigint limit_config_id PK
-        bigint biller_id FK "nullable, null means global limit"
-        bigint created_by FK "admin_id"
-        decimal min_amount "per payment"
-        decimal max_amount "per payment"
-        decimal daily_limit "per customer per day"
+        bigint biller_id FK
+        bigint created_by FK
+        decimal min_amount
+        decimal max_amount
+        decimal daily_limit
         datetime effective_from
-        datetime effective_to "nullable"
+        datetime effective_to
     }
 
     COMMISSION_RATE {
         bigint commission_rate_id PK
         bigint biller_id FK
-        varchar commission_type "FLAT or PERCENT"
+        varchar commission_type
         decimal commission_value
         datetime effective_from
-        datetime effective_to "nullable"
+        datetime effective_to
     }
 
     SETTLEMENT_FILE {
@@ -189,7 +231,7 @@ erDiagram
 
     RECONCILIATION_REPORT {
         bigint report_id PK
-        bigint settlement_file_id FK "unique"
+        bigint settlement_file_id FK
         date report_date
         int matched_count
         int mismatched_count
@@ -201,26 +243,26 @@ erDiagram
     RECONCILIATION_ITEM {
         bigint item_id PK
         bigint report_id FK
-        bigint payment_id FK "nullable"
+        bigint payment_id FK
         varchar biller_txn_ref
         decimal settlement_amount
         decimal system_amount
-        varchar result "Matched or AmountMismatch or MissingInSystem or MissingInSettlement"
+        varchar result
     }
 
     AUDIT_LOG {
         bigint audit_id PK
-        varchar actor_type "CUSTOMER or ADMIN or SYSTEM"
-        bigint customer_id FK "nullable, set only when actor_type is CUSTOMER"
-        bigint admin_id FK "nullable, set only when actor_type is ADMIN"
-        varchar system_process "set only when actor_type is SYSTEM"
+        varchar actor_type
+        bigint customer_id FK
+        bigint admin_id FK
+        varchar system_process
         varchar action
-        varchar reason "required, explains why"
-        varchar entity_type "generic target"
-        bigint entity_id "generic target"
-        bigint payment_id FK "nullable"
-        bigint ledger_entry_id FK "nullable"
-        bigint refund_request_id FK "nullable"
+        varchar reason
+        varchar entity_type
+        bigint entity_id
+        bigint payment_id FK
+        bigint ledger_entry_id FK
+        bigint refund_request_id FK
         text old_value
         text new_value
         datetime performed_at
