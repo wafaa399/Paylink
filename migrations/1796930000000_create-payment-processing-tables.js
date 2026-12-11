@@ -33,9 +33,6 @@ export const up = (pgm) => {
       biller_id BIGINT NOT NULL
         REFERENCES biller(biller_id),
 
-      service_id BIGINT
-        REFERENCES biller_service(service_id),
-
       fee_config_id BIGINT
         REFERENCES fee_config(fee_config_id),
 
@@ -191,7 +188,6 @@ export const up = (pgm) => {
       ON refund_request(status);
   `);
 };
-
 
 /**
  * @param pgm {import('node-pg-migrate').MigrationBuilder}
