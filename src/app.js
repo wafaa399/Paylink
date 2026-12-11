@@ -1,29 +1,32 @@
 const express = require("express");
+const createWalletRoutes = require("./modules/wallet/wallet.routes");
 
 function createApp(pool) {
-    const app = express();
+  const app = express();
 
-    app.use(express.json());
+  app.use(express.json());
 
-    app.get("/health", async (_req, res) => {
-        try {
-            await pool.query("SELECT 1");
+  app.use("/api/wallets", createWalletRoutes(pool));
 
-            res.status(200).json({
-                status: "OK",
-                application: "PayLink",
-                database: "Connected"
-            });
-        } catch {
-            res.status(503).json({
-                status: "ERROR",
-                application: "PayLink",
-                database: "Disconnected"
-            });
-        }
-    });
+  app.get("/health", async (_req, res) => {
+    try {
+      await pool.query("SELECT 1");
 
-    return app;
+      res.status(200).json({
+        status: "OK",
+        application: "PayLink",
+        database: "Connected",
+      });
+    } catch {
+      res.status(503).json({
+        status: "ERROR",
+        application: "PayLink",
+        database: "Disconnected",
+      });
+    }
+  });
+
+  return app;
 }
 
 module.exports = createApp;
