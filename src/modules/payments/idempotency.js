@@ -1,5 +1,5 @@
 
-import { createHash } from "node:crypto";
+const { createHash } = require("node:crypto");
 
 // Generate a unique hash for the payment request
 function createRequestHash(paymentData) {
@@ -36,7 +36,6 @@ async function checkIdempotency(client, idempotencyKey, paymentData) {
     [idempotencyKey]
   );
 
-  // This is a new request
   if (result.rows.length === 0) {
     return {
       isDuplicate: false,
@@ -46,7 +45,6 @@ async function checkIdempotency(client, idempotencyKey, paymentData) {
 
   const existingPayment = result.rows[0];
 
-  // Same key but different payment data
   if (existingPayment.request_hash !== requestHash) {
     const error = new Error(
       "Idempotency key was already used with a different request"
@@ -56,14 +54,14 @@ async function checkIdempotency(client, idempotencyKey, paymentData) {
     throw error;
   }
 
-  // Same key and same payment data
   return {
     isDuplicate: true,
     payment: existingPayment,
   };
 }
 
-export {
+module.exports = {
   createRequestHash,
   checkIdempotency,
 };
+
