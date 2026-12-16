@@ -1,7 +1,7 @@
 const { randomUUID } = require("node:crypto");
 const { checkIdempotency } = require("./idempotency");
 const { canTransition, getState } = require("./paymentStateMachine");
-const { toPiasters, fromPiasters } = require("../billers/money");
+const { toPiasters, fromPiasters } = require("../billers");
 
 // Minutes to wait before re-query 1, 2 and 3.
 const RETRY_DELAYS_MINUTES = [1, 5, 15];
