@@ -1,0 +1,76 @@
+openapi: 3.0.3
+info: { title: PayLink Payments API, version: 1.0.0 }
+paths:
+  /api/payments/inquiry:
+    post:
+      summary: Bill inquiry with fee and total
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [billerId, accountRef]
+              properties:
+                billerId: { type: integer }
+                accountRef: { type: string }
+      responses:
+        "200": { description: Bill details }
+        "400": { description: Invalid input }
+        "404": { description: Biller not found or inactive }
+        "502": { description: Biller error }
+  /api/payments:
+    post:
+      summary: Pay a bill
+      parameters:
+        - { in: header, name: Idempotency-Key, required: true, schema: { type: string, maxLength: 100 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customerId, walletId, billerId, accountRef, amount]
+              properties:
+                customerId: { type: integer }
+                walletId: { type: integer }
+                billerId: { type: integer }
+                agentId: { type: integer }
+                accountRef: { type: string }
+                amount: { type: string, example: "350.00" }
+      responses:
+        "200": { description: Repeated request, first result returned }
+        "201": { description: Payment finished (completed, rejected or refunded) }
+        "202": { description: Being processed }
+        "400": { description: Invalid input }
+        "404": { description: Biller or wallet not found }
+        "409": { description: Idempotency key reused with a different request }
+  /api/payments/{reference}:
+    get:
+      summary: Payment with full history
+      parameters:
+        - { in: path, name: reference, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Payment }
+        "404": { description: Not found }
+  /api/callbacks/topupnet:
+    post:
+      summary: TopUpNet result callback
+      parameters:
+        - { in: header, name: X-Callback-Secret, required: false, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [paymentReference, status]
+              properties:
+                paymentReference: { type: string }
+                status: { type: string, enum: [success, failed] }
+                message: { type: string }
+      responses:
+        "200": { description: Recorded, duplicates ignored }
+        "400": { description: Invalid body }
+        "401": { description: Wrong secret }
+        "404": { description: Payment not found }
