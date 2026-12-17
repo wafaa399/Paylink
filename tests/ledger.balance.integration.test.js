@@ -1,0 +1,190 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
+const request = require("supertest");
+
+const pool = require("./helpers/test-db");
+const createApp = require("../src/app");
+const createLedgerRepository = require("../src/modules/ledger/ledger.repository");
+const createLedgerService = require("../src/modules/ledger/ledger.service");
+const { signToken } = require("../src/modules/auth/token");
+
+const ledgerRepository = createLedgerRepository(pool);
+const ledgerService = createLedgerService(ledgerRepository);
+
+function authHeader(customerId) {
+  return `Bearer ${signToken({ sub: customerId })}`;
+}
+
+const it = pool.dbConfigured() ? test : (name, fn) => test.skip(name, fn);
+
+async function createTestWallet() {
+  const customerResult = await pool.query(
+    `INSERT INTO customer (full_name, customer_type)
+     VALUES ($1, $2)
+     RETURNING customer_id`,
+    ["Balance History Integration Test", "CUSTOMER"],
+  );
+
+  const customerId = customerResult.rows[0].customer_id;
+
+  const walletResult = await pool.query(
+    `INSERT INTO wallet (customer_id, cached_available_balance, cached_held_balance)
+     VALUES ($1, 0, 0)
+     RETURNING wallet_id`,
+    [customerId],
+  );
+
+  return { customerId, walletId: walletResult.rows[0].wallet_id };
+}
+
+it("wallet balance returned by the API equals the sum of ledger entries", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const app = createApp(pool);
+
+  await ledgerService.createEntry({
+    walletId,
+    entryType: "CREDIT",
+    amount: "200.00",
+    idempotencyKey: randomUUID(),
+    description: "Card top-up",
+  });
+  await ledgerService.createEntry({
+    walletId,
+    entryType: "HOLD",
+    amount: "55.25",
+    idempotencyKey: randomUUID(),
+    paymentId: 101,
+    description: "Electricity bill hold",
+  });
+
+  const response = await request(app)
+    .get(`/api/wallets/${customerId}`)
+    .set("Authorization", authHeader(customerId));
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.data.available_balance, "144.75");
+  assert.equal(response.body.data.held_balance, "55.25");
+  assert.equal(response.body.data.cached_available_balance, undefined);
+
+  const cached = await pool.query(
+    `SELECT cached_available_balance, cached_held_balance
+     FROM wallet WHERE wallet_id = $1`,
+    [walletId],
+  );
+  const ledger = await ledgerService.getBalances(walletId);
+
+  assert.equal(cached.rows[0].cached_available_balance, ledger.available_balance);
+  assert.equal(cached.rows[0].cached_held_balance, ledger.held_balance);
+});
+
+it("transaction history returns entries newest first with amount and status", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const app = createApp(pool);
+
+  const credit = await ledgerService.createEntry({
+    walletId,
+    entryType: "CREDIT",
+    amount: "200.00",
+    idempotencyKey: randomUUID(),
+    description: "Card top-up",
+  });
+  const hold = await ledgerService.createEntry({
+    walletId,
+    entryType: "HOLD",
+    amount: "60.00",
+    idempotencyKey: randomUUID(),
+    description: "Water bill hold",
+  });
+  const debit = await ledgerService.createEntry({
+    walletId,
+    entryType: "DEBIT",
+    amount: "60.00",
+    idempotencyKey: randomUUID(),
+    description: "Water bill captured",
+  });
+
+  const response = await request(app)
+    .get(`/api/wallets/${customerId}/transactions`)
+    .set("Authorization", authHeader(customerId));
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.data.length, 3);
+
+  const ids = response.body.data.map((entry) => entry.ledger_entry_id);
+  assert.deepEqual(ids, [
+    debit.ledger_entry_id,
+    hold.ledger_entry_id,
+    credit.ledger_entry_id,
+  ]);
+
+  assert.equal(response.body.data[0].entry_type, "DEBIT");
+  assert.equal(response.body.data[0].amount, "60.00");
+  assert.equal(response.body.data[0].status, "COMPLETED");
+  assert.equal(response.body.data[1].entry_type, "HOLD");
+  assert.equal(response.body.data[1].amount, "60.00");
+  assert.equal(response.body.data[2].entry_type, "CREDIT");
+  assert.equal(response.body.data[2].amount, "200.00");
+});
+
+it("transaction history supports limit and offset pagination", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const app = createApp(pool);
+
+  const entries = [];
+  for (const amount of ["10.00", "20.00", "30.00"]) {
+    entries.push(
+      await ledgerService.createEntry({
+        walletId,
+        entryType: "CREDIT",
+        amount,
+        idempotencyKey: randomUUID(),
+        description: `Top-up ${amount}`,
+      }),
+    );
+  }
+
+  const firstPage = await request(app)
+    .get(`/api/wallets/${customerId}/transactions?limit=2`)
+    .set("Authorization", authHeader(customerId));
+  assert.equal(firstPage.status, 200);
+  assert.equal(firstPage.body.data.length, 2);
+  assert.equal(firstPage.body.data[0].amount, "30.00");
+  assert.equal(firstPage.body.data[1].amount, "20.00");
+
+  const secondPage = await request(app)
+    .get(`/api/wallets/${customerId}/transactions?limit=2&offset=2`)
+    .set("Authorization", authHeader(customerId));
+  assert.equal(secondPage.status, 200);
+  assert.equal(secondPage.body.data.length, 1);
+  assert.equal(secondPage.body.data[0].ledger_entry_id, entries[0].ledger_entry_id);
+});
+
+it("cached/ledger drift is reported loudly instead of returning a wrong balance", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const app = createApp(pool);
+
+  await ledgerService.createEntry({
+    walletId,
+    entryType: "CREDIT",
+    amount: "50.00",
+    idempotencyKey: randomUUID(),
+    description: "Card top-up",
+  });
+
+  await pool.query(
+    "UPDATE wallet SET cached_available_balance = 999.00 WHERE wallet_id = $1",
+    [walletId],
+  );
+
+  const response = await request(app)
+    .get(`/api/wallets/${customerId}`)
+    .set("Authorization", authHeader(customerId));
+
+  assert.equal(response.status, 500);
+  assert.equal(response.body.message, "Wallet balance mismatch");
+});
+
+test.after(async () => {
+  await pool.end();
+});
