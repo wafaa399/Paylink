@@ -117,6 +117,12 @@ it("repeating a top-up with the same key does not credit twice", async () => {
   assert.equal(second.body.data.top_up_id, first.body.data.top_up_id);
   assert.equal(await getBalance(customerId), "200.00");
 
+  const audit = await pool.query(
+    "SELECT actor_type, customer_id FROM audit_log WHERE entity_type = 'ledger_entry' AND entity_id = $1",
+    [first.body.data.ledger_entry_id],
+  );
+  assert.deepEqual(audit.rows, [{ actor_type: "CUSTOMER", customer_id: customerId }]);
+
   const conflicting = await request(app)
     .post("/api/topups/card")
     .set("Authorization", authHeader(customerId))

@@ -123,7 +123,44 @@ function createLedgerRepository(pool) {
       throw new Error("Insufficient wallet balance");
     }
 
-    return entryResult.rows[0];
+    const entry = entryResult.rows[0];
+    await client.query(
+      `INSERT INTO audit_log (
+         actor_type, customer_id, admin_id, system_process, action,
+         reason, entity_type, entity_id
+       )
+       SELECT CASE
+                WHEN r.reviewed_by IS NOT NULL THEN COALESCE(a.role, 'ADMIN')
+                WHEN COALESCE(t.agent_id, p.agent_id) IS NOT NULL THEN 'AGENT'
+                WHEN COALESCE(t.customer_id, p.customer_id) IS NOT NULL THEN 'CUSTOMER'
+                ELSE 'SYSTEM'
+              END,
+              COALESCE(t.agent_id, p.agent_id, t.customer_id, p.customer_id),
+              r.reviewed_by,
+              CASE WHEN t.top_up_id IS NULL AND p.payment_id IS NULL
+                     AND r.reviewed_by IS NULL THEN 'ledger' END,
+              e.entry_type,
+              COALESCE(NULLIF(TRIM(e.description), ''), r.reason,
+                CASE e.entry_type
+                  WHEN 'HOLD' THEN 'Reserve funds for payment'
+                  WHEN 'RELEASE' THEN 'Release payment hold'
+                  WHEN 'DEBIT' THEN 'Capture payment'
+                  WHEN 'COMMISSION' THEN 'Credit agent commission'
+                  WHEN 'REFUND' THEN 'Refund payment'
+                  ELSE 'Credit wallet'
+                END),
+              'ledger_entry', e.ledger_entry_id
+       FROM ledger_entry e
+       LEFT JOIN top_up t ON e.entry_type = 'CREDIT' AND t.top_up_id = e.top_up_id
+       LEFT JOIN payment p ON e.entry_type = 'HOLD' AND p.payment_id = e.payment_id
+       LEFT JOIN refund_request r ON e.entry_type = 'REFUND'
+         AND r.refund_request_id = e.refund_request_id
+       LEFT JOIN admin_user a ON a.admin_id = r.reviewed_by
+       WHERE e.ledger_entry_id = $1`,
+      [entry.ledger_entry_id],
+    );
+
+    return entry;
   }
 
   async function createEntry(data, options = {}) {

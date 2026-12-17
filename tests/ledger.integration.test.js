@@ -418,7 +418,7 @@ it("commits and rolls back with the caller transaction", async () => {
 
     await client.query("BEGIN");
 
-    await ledgerRepository.createEntry(
+    const rolledBack = await ledgerRepository.createEntry(
       {
         walletId,
         idempotencyKey: rolledBackKey,
@@ -430,7 +430,12 @@ it("commits and rolls back with the caller transaction", async () => {
       { client },
     );
 
+    const auditSql =
+      "SELECT action FROM audit_log WHERE entity_type = 'ledger_entry' AND entity_id = $1";
+    const ids = [rolledBack.ledger_entry_id];
+    assert.deepEqual((await client.query(auditSql, ids)).rows, [{ action: "CREDIT" }]);
     await client.query("ROLLBACK");
+    assert.equal((await client.query(auditSql, ids)).rowCount, 0);
   } finally {
     client.release();
   }

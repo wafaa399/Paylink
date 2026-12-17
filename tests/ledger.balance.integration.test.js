@@ -97,6 +97,28 @@ it("agent commission is credited once with the completed debit", async () => {
   await complete();
   await createPaymentRepository(pool).transaction((client) => money.capture(client, completed));
 
+  const audit = await pool.query(
+    `SELECT e.entry_type, a.action, a.actor_type, a.customer_id,
+            a.system_process, a.reason, a.performed_at
+     FROM ledger_entry e LEFT JOIN audit_log a
+       ON a.entity_type = 'ledger_entry' AND a.entity_id = e.ledger_entry_id
+     WHERE e.wallet_id IN ($1, $2)`,
+    [walletId, agent.walletId],
+  );
+  const movements = await ledgerRepository.listEntries(walletId);
+  assert.equal(audit.rows.length, movements.length + 1);
+  for (const row of audit.rows) {
+    assert.equal(row.action, row.entry_type);
+    assert.ok(row.reason && row.performed_at);
+    if (row.action === "HOLD") {
+      assert.equal(row.actor_type, "AGENT");
+      assert.equal(row.customer_id, agent.customerId);
+    } else {
+      assert.equal(row.actor_type, "SYSTEM");
+      assert.ok(row.system_process);
+    }
+  }
+
   const entries = await ledgerRepository.listEntries(agent.walletId);
   assert.equal(entries.length, 1);
   assert.equal(entries[0].entry_type, "COMMISSION");
