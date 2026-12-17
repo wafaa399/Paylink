@@ -4,6 +4,13 @@ const { randomUUID } = require("node:crypto");
 const request = require("supertest");
 
 const pool = require("./helpers/test-db");
+const createPaymentService = require("../src/modules/payments/payment.service");
+const createFeeService = require("../src/modules/fees/fee.service");
+const createFeesRepository = require("../src/modules/fees/fees.repository");
+const createFraudService = require("../src/modules/fraud/fraud.service");
+const { createFraudRepository } = require("../src/modules/fraud/fraud.repository");
+const createWalletModule = require("../src/modules/wallet");
+const createPaymentRepository = require("../src/modules/payments/payment.repository");
 const createApp = require("../src/app");
 const createLedgerRepository = require("../src/modules/ledger/ledger.repository");
 const createLedgerService = require("../src/modules/ledger/ledger.service");
@@ -18,12 +25,12 @@ function authHeader(customerId) {
 
 const it = pool.dbConfigured() ? test : (name, fn) => test.skip(name, fn);
 
-async function createTestWallet() {
+async function createTestWallet(type = "CUSTOMER") {
   const customerResult = await pool.query(
     `INSERT INTO customer (full_name, customer_type)
      VALUES ($1, $2)
      RETURNING customer_id`,
-    ["Balance History Integration Test", "CUSTOMER"],
+    ["Balance History Integration Test", type],
   );
 
   const customerId = customerResult.rows[0].customer_id;
@@ -37,6 +44,139 @@ async function createTestWallet() {
 
   return { customerId, walletId: walletResult.rows[0].wallet_id };
 }
+
+function createTestPayments(money, pay) {
+  return createPaymentService({
+    repository: createPaymentRepository(pool),
+    wallet: money,
+    fees: createFeeService(createFeesRepository(pool)),
+    fraud: createFraudService(createFraudRepository(pool)),
+    billerFactory: { getAdapter: () => ({ pay }) },
+    notifier: { notify: async () => {} },
+  });
+}
+
+it("agent commission is credited once with the completed debit", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const agent = await createTestWallet("AGENT");
+  const { money } = createWalletModule(pool);
+  const { rows } = await pool.query(
+    "SELECT biller_id FROM biller WHERE name = 'AquaCo'",
+  );
+  const payments = createTestPayments(money, async () => ({ status: "ACCEPTED" }));
+  const input = {
+    customerId, walletId, agentId: agent.customerId,
+    billerId: rows[0].biller_id, amount: "20.00", accountRef: "123456",
+  };
+  await money.credit({ walletId, amount: "30.00", idempotencyKey: randomUUID() });
+  await assert.rejects(
+    payments.pay(randomUUID(), { ...input, agentId: customerId }),
+    /Active agent wallet required/,
+  );
+
+  const failed = await payments.pay(randomUUID(), input);
+  await payments.applyResult(failed.payment.payment_reference, { status: "FAILED" }, "callback");
+  assert.deepEqual(await ledgerRepository.listEntries(agent.walletId), []);
+
+  const { payment } = await payments.pay(randomUUID(), input);
+  const complete = () => payments.applyResult(
+    payment.payment_reference, { status: "SUCCESS" }, "callback",
+  );
+  const setAgentStatus = (status) => pool.query(
+    "UPDATE wallet SET status = $1 WHERE wallet_id = $2",
+    [status, agent.walletId],
+  );
+
+  await setAgentStatus("FROZEN");
+  await assert.rejects(complete(), /Active agent wallet required/);
+  assert.equal((await payments.getByReference(payment.payment_reference)).status, "SENT_TO_BILLER");
+  assert.equal((await ledgerRepository.getBalances(walletId)).held_balance, "22.50");
+  await setAgentStatus("ACTIVE");
+
+  const completed = await complete();
+  await complete();
+  await createPaymentRepository(pool).transaction((client) => money.capture(client, completed));
+
+  const audit = await pool.query(
+    `SELECT e.entry_type, a.action, a.actor_type, a.customer_id,
+            a.system_process, a.reason, a.performed_at
+     FROM ledger_entry e LEFT JOIN audit_log a
+       ON a.entity_type = 'ledger_entry' AND a.entity_id = e.ledger_entry_id
+     WHERE e.wallet_id IN ($1, $2)`,
+    [walletId, agent.walletId],
+  );
+  const movements = await ledgerRepository.listEntries(walletId);
+  assert.equal(audit.rows.length, movements.length + 1);
+  for (const row of audit.rows) {
+    assert.equal(row.action, row.entry_type);
+    assert.ok(row.reason && row.performed_at);
+    if (row.action === "HOLD") {
+      assert.equal(row.actor_type, "AGENT");
+      assert.equal(row.customer_id, agent.customerId);
+    } else {
+      assert.equal(row.actor_type, "SYSTEM");
+      assert.ok(row.system_process);
+    }
+  }
+
+  const entries = await ledgerRepository.listEntries(agent.walletId);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].entry_type, "COMMISSION");
+  assert.equal(entries[0].payment_id, payment.payment_id);
+  assert.equal(entries[0].available_delta, "1.00");
+  assert.equal((await ledgerRepository.getBalances(agent.walletId)).available_balance, "1.00");
+  assert.deepEqual(await ledgerRepository.getBalances(walletId), {
+    available_balance: "7.50",
+    held_balance: "0.00",
+  });
+});
+
+it("payments check the bill before fees and hold the full total", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const { money } = createWalletModule(pool);
+  const { rows } = await pool.query(
+    "SELECT biller_id FROM biller WHERE name = 'AquaCo'",
+  );
+  const billerId = rows[0].biller_id;
+  let status = "FAILED";
+  const payments = createTestPayments(money, async () => ({ status }));
+
+  async function pay(amount) {
+    const { payment } = await payments.pay(randomUUID(), {
+      customerId, walletId, billerId, amount, accountRef: "123456",
+    });
+    return payment;
+  }
+
+  await money.credit({ walletId, amount: "30.00", idempotencyKey: randomUUID() });
+  assert.match((await pay("4.99")).failure_reason, /Minimum payment/);
+  assert.equal((await pay("5000.00")).failure_reason, "Insufficient funds");
+
+  const refused = await pay("20.00");
+  assert.equal(refused.status, "REFUNDED");
+  status = "SUCCESS";
+  const paid = await pay("20.00");
+  assert.equal(paid.status, "COMPLETED");
+  assert.equal(paid.total_amount, "22.50");
+  assert.equal(paid.commission_amount, "0.00");
+  await createPaymentRepository(pool).transaction((client) => money.capture(client, paid));
+
+  const entries = await ledgerRepository.listEntries(walletId);
+  assert.deepEqual(entries.map((row) => [row.entry_type, row.payment_id]), [
+    ["FEE_INCOME", paid.payment_id],
+    ["DEBIT", paid.payment_id],
+    ["HOLD", paid.payment_id],
+    ["RELEASE", refused.payment_id],
+    ["HOLD", refused.payment_id],
+    ["CREDIT", null],
+  ]);
+  assert.equal(entries[0].held_delta, "-2.50");
+  assert.equal(entries[1].held_delta, "-20.00");
+  assert.deepEqual(await ledgerRepository.getBalances(walletId), {
+    available_balance: "7.50",
+    held_balance: "0.00",
+  });
+});
 
 it("wallet balance returned by the API equals the sum of ledger entries", async () => {
   const { customerId, walletId } = await createTestWallet();

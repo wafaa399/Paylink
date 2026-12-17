@@ -5,6 +5,7 @@ function createLedgerService(ledgerRepository) {
     "HOLD",
     "RELEASE",
     "DEBIT",
+    "FEE_INCOME",
     "REFUND",
     "CREDIT",
     "COMMISSION",
@@ -140,6 +141,7 @@ function createLedgerService(ledgerRepository) {
         break;
 
       case "DEBIT":
+      case "FEE_INCOME":
         heldDelta = `-${normalizedAmount}`;
         break;
 

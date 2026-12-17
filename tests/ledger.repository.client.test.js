@@ -33,6 +33,10 @@ function createMockClient({
         return { rows: [] };
       }
 
+      if (sql.includes("INSERT INTO audit_log")) {
+        return { rowCount: 1 };
+      }
+
       if (sql.includes("FROM ledger_entry")) {
         return {
           rows: existingEntry ? [existingEntry] : [],

@@ -10,7 +10,11 @@ function createWalletModule(pool) {
   const ledgerService = createLedgerService(ledgerRepository);
   const walletService = createWalletService(walletRepository, ledgerService);
 
-  const money = createWalletInterface({ ledgerService, walletService });
+  const money = createWalletInterface({
+    ledgerService,
+    walletService,
+    walletRepository,
+  });
 
   return {
     repository: walletRepository,

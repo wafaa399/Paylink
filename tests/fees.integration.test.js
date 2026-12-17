@@ -4,6 +4,8 @@ const { randomUUID } = require("node:crypto");
 const request = require("supertest");
 
 const pool = require("./helpers/test-db");
+const createFeeService = require("../src/modules/fees/fee.service");
+const createFeesRepository = require("../src/modules/fees/fees.repository");
 const createApp = require("../src/app");
 const { signToken } = require("../src/modules/auth/token");
 
@@ -118,6 +120,28 @@ it("an active promotion makes the fee 0 EGP and an expired one does not", async 
     await pool.query("DELETE FROM fee_config WHERE fee_config_id = $1", [
       promoId,
     ]);
+  }
+});
+
+it("payment quotes include the applied IDs and commission only for agents", async () => {
+  const fees = createFeeService(createFeesRepository(pool));
+  const billerId = await billerIdByName("AquaCo");
+  const input = { billerId, billAmount: "100.00" };
+  const client = await pool.connect();
+
+  try {
+    const direct = await fees.calculate(client, input);
+    assert.equal(direct.fee, "2.50");
+    assert.ok(direct.feeConfigId);
+    assert.equal(direct.commission, "0.00");
+    assert.equal(direct.commissionRateId, null);
+
+    const agent = await fees.calculate(client, { ...input, agentId: 1 });
+    assert.equal(agent.feeConfigId, direct.feeConfigId);
+    assert.equal(agent.commission, "1.00");
+    assert.ok(agent.commissionRateId);
+  } finally {
+    client.release();
   }
 });
 

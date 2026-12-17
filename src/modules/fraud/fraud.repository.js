@@ -16,6 +16,22 @@ function createFraudRepository(pool) {
     return result.rows[0] || null;
   }
 
+  async function findInitiatedPayment(client, { customerId, walletId, totalAmount }) {
+    // The payment caller inserts the row in this transaction but omits its ID.
+    const result = await client.query(
+      `SELECT bill_amount, biller_id FROM payment
+       WHERE customer_id = $1 AND wallet_id = $2 AND total_amount = $3
+         AND status = 'INITIATED' AND xmin = pg_current_xact_id_if_assigned()::xid`,
+      [customerId, walletId, totalAmount],
+    );
+
+    if (result.rows.length !== 1) {
+      throw new Error("Expected one payment in the current transaction");
+    }
+
+    return result.rows[0];
+  }
+
   async function findLimitConfig(
     { customerType, verificationLevel, billerId, at },
     client,
@@ -97,6 +113,7 @@ function createFraudRepository(pool) {
 
   return {
     findCustomer,
+    findInitiatedPayment,
     findLimitConfig,
     sumDailyPayments,
     countPaymentsSince,
