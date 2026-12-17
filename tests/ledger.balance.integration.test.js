@@ -56,6 +56,59 @@ function createTestPayments(money, pay) {
   });
 }
 
+it("velocity allows five payments and blocks the sixth attempt", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const { money } = createWalletModule(pool);
+  const { rows } = await pool.query(
+    "SELECT biller_id FROM biller WHERE name = 'AquaCo'",
+  );
+  const payments = createTestPayments(money, async () => ({ status: "SUCCESS" }));
+  await money.credit({ walletId, amount: "100.00", idempotencyKey: randomUUID() });
+
+  async function pay() {
+    const { payment } = await payments.pay(randomUUID(), {
+      customerId, walletId, billerId: rows[0].biller_id, amount: "10.00", accountRef: "123456",
+    });
+    return payment;
+  }
+
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await pay()).status, "COMPLETED");
+  }
+  const sixth = await pay();
+  assert.equal(sixth.status, "REJECTED");
+  assert.match(sixth.failure_reason, /10 minutes/);
+  assert.match((await pay()).failure_reason, /temporarily blocked/);
+});
+
+it("concurrent payments cannot reserve more than the daily limit", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const { money } = createWalletModule(pool);
+  const { rows } = await pool.query(
+    "SELECT biller_id FROM biller WHERE name = 'AquaCo'",
+  );
+  const payments = createTestPayments(money, async () => ({ status: "ACCEPTED" }));
+  await money.credit({ walletId, amount: "7000.00", idempotencyKey: randomUUID() });
+
+  const pay = () => payments.pay(randomUUID(), {
+    customerId,
+    walletId,
+    billerId: rows[0].biller_id,
+    accountRef: "123456",
+    amount: "3000.00",
+  });
+  const results = await Promise.all([pay(), pay()]);
+  const attempts = results.map(({ payment }) => payment);
+
+  assert.deepEqual(attempts.map((p) => p.status).sort(), ["REJECTED", "SENT_TO_BILLER"]);
+  const rejected = attempts.find((p) => p.status === "REJECTED");
+  assert.equal(rejected.failure_reason, "Daily limit of 5000.00 EGP exceeded");
+  assert.deepEqual(await ledgerRepository.getBalances(walletId), {
+    available_balance: "3997.50",
+    held_balance: "3002.50",
+  });
+});
+
 it("agent commission is credited once with the completed debit", async () => {
   const { customerId, walletId } = await createTestWallet();
   const agent = await createTestWallet("AGENT");
@@ -267,6 +320,39 @@ it("transaction history returns entries newest first with amount and status", as
   assert.equal(response.body.data[2].amount, "200.00");
 });
 
+it("transaction history follows a payment from hold through refund", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const app = createApp(pool);
+  const { money } = createWalletModule(pool);
+  const { rows } = await pool.query(
+    "SELECT biller_id FROM biller WHERE name = 'AquaCo'",
+  );
+  const payments = createTestPayments(money, async () => ({ status: "ACCEPTED" }));
+  await money.credit({ walletId, amount: "30.00", idempotencyKey: randomUUID() });
+  const { payment } = await payments.pay(randomUUID(), {
+    customerId, walletId, billerId: rows[0].biller_id, amount: "20.00", accountRef: "123456",
+  });
+
+  async function history() {
+    const response = await request(app)
+      .get(`/api/wallets/${customerId}/transactions`)
+      .set("Authorization", authHeader(customerId));
+    assert.equal(response.status, 200);
+    return response.body.data.map((entry) => [entry.entry_type, entry.status]);
+  }
+
+  assert.deepEqual(await history(), [
+    ["HOLD", "SENT_TO_BILLER"],
+    ["CREDIT", "COMPLETED"],
+  ]);
+  await payments.applyResult(payment.payment_reference, { status: "FAILED" }, "callback");
+  assert.deepEqual(await history(), [
+    ["RELEASE", "REFUNDED"],
+    ["HOLD", "REFUNDED"],
+    ["CREDIT", "COMPLETED"],
+  ]);
+});
+
 it("transaction history supports limit and offset pagination", async () => {
   const { customerId, walletId } = await createTestWallet();
   const app = createApp(pool);
@@ -298,6 +384,21 @@ it("transaction history supports limit and offset pagination", async () => {
   assert.equal(secondPage.status, 200);
   assert.equal(secondPage.body.data.length, 1);
   assert.equal(secondPage.body.data[0].ledger_entry_id, entries[0].ledger_entry_id);
+});
+
+it("wallet summary uses one snapshot when a credit commits between reads", async (t) => {
+  const { customerId, walletId } = await createTestWallet();
+  const wallet = createWalletModule(pool);
+  const { getBalances } = wallet.ledgerService;
+  t.mock.method(wallet.ledgerService, "getBalances", async (...args) => {
+    await wallet.money.credit({ walletId, amount: "10.00", idempotencyKey: randomUUID() });
+    return getBalances(...args);
+  }, { times: 1 });
+
+  const before = await wallet.service.getWalletSummary(customerId);
+  assert.equal(before.available_balance, "0.00");
+  const after = await wallet.service.getWalletSummary(customerId);
+  assert.equal(after.available_balance, "10.00");
 });
 
 it("cached/ledger drift is reported loudly instead of returning a wrong balance", async () => {

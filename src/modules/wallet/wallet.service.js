@@ -1,12 +1,12 @@
 const { parseCents } = require("../ledger/money");
 
 function createWalletService(walletRepository, ledgerService = null) {
-  async function getWalletByCustomerId(customerId) {
+  async function getWalletByCustomerId(customerId, client) {
     if (!Number.isInteger(Number(customerId)) || Number(customerId) <= 0) {
       throw new Error("Invalid customer ID");
     }
 
-    const wallet = await walletRepository.findByCustomerId(customerId);
+    const wallet = await walletRepository.findByCustomerId(customerId, client);
 
     if (!wallet) {
       throw new Error("Wallet not found");
@@ -16,13 +16,17 @@ function createWalletService(walletRepository, ledgerService = null) {
   }
 
   async function getWalletSummary(customerId) {
-    const wallet = await getWalletByCustomerId(customerId);
-
     if (!ledgerService) {
       throw new Error("Ledger service is not configured");
     }
 
-    const balances = await ledgerService.getBalances(wallet.wallet_id);
+    const { wallet, balances } = await walletRepository.withBalanceSnapshot(
+      async (client) => {
+        const wallet = await getWalletByCustomerId(customerId, client);
+        const balances = await ledgerService.getBalances(wallet.wallet_id, { client });
+        return { wallet, balances };
+      },
+    );
 
     const cachedAvailable = parseCents(wallet.cached_available_balance);
     const cachedHeld = parseCents(wallet.cached_held_balance);

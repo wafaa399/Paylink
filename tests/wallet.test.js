@@ -28,6 +28,15 @@ function createMockPool(
   insertError = null,
 ) {
   return {
+    async connect() {
+      return {
+        query: (sql, params) => {
+          if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return;
+          return this.query(sql, params);
+        },
+        release() {},
+      };
+    },
     query: async (sql) => {
       if (sql.includes("SELECT * FROM customer")) {
         return {

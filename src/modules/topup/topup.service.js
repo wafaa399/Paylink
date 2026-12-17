@@ -1,4 +1,3 @@
-const { randomUUID } = require("node:crypto");
 const { parseCents, formatCents } = require("../ledger/money");
 
 const MAX_CENTS = 99999999999999n;
@@ -25,14 +24,10 @@ function createTopupService({ pool, topupRepository, ledgerService }) {
   }
 
   function normalizeKey(idempotencyKey) {
-    if (idempotencyKey === undefined || idempotencyKey === null) {
-      return randomUUID();
-    }
-
     if (
       typeof idempotencyKey !== "string" ||
       idempotencyKey.trim().length === 0 ||
-      idempotencyKey.length > 150
+      idempotencyKey.length > 150 - "topup:".length
     ) {
       throw new Error("Invalid idempotency key");
     }
@@ -158,11 +153,20 @@ function createTopupService({ pool, topupRepository, ledgerService }) {
     const normalizedAmount = normalizeAmount(amount);
     const key = normalizeKey(idempotencyKey);
 
-    if (
-      simulateDecline === true ||
-      (typeof cardNumber === "string" &&
-        cardNumber.replace(/\s/g, "").endsWith("0000"))
-    ) {
+    if (simulateDecline !== undefined && typeof simulateDecline !== "boolean") {
+      throw new Error("simulateDecline must be a boolean");
+    }
+
+    if (simulateDecline) {
+      throw new Error("Card declined");
+    }
+
+    const digits = typeof cardNumber === "string" ? cardNumber.replace(/ /g, "") : "";
+    if (!/^\d{16}$/.test(digits)) {
+      throw new Error("Invalid card number");
+    }
+
+    if (digits.endsWith("0000")) {
       throw new Error("Card declined");
     }
 

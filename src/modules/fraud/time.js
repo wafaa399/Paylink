@@ -46,7 +46,9 @@ function timeZoneOffsetMs(date, timeZone) {
 function cairoMidnightUtc(year, month, day) {
   const guess = Date.UTC(year, month - 1, day, 0, 0, 0);
 
-  return new Date(guess - timeZoneOffsetMs(new Date(guess), CAIRO_TIME_ZONE));
+  const candidate = new Date(guess - timeZoneOffsetMs(new Date(guess), CAIRO_TIME_ZONE));
+  // When Cairo skips midnight, the first estimate falls in the previous day.
+  return new Date(guess - timeZoneOffsetMs(candidate, CAIRO_TIME_ZONE));
 }
 
 function getCairoDayBounds(at = new Date()) {

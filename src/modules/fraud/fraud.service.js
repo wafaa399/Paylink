@@ -43,6 +43,7 @@ function createFraudService(fraudRepository) {
     customerId,
     amount,
     billerId = null,
+    currentPaymentId = null,
     at = null,
     client = null,
   } = {}) {
@@ -78,6 +79,7 @@ function createFraudService(fraudRepository) {
       customer,
       amountCents,
       billerId: numericBillerId,
+      currentPaymentId,
       at: normalizedAt,
       client,
     });
@@ -89,6 +91,7 @@ function createFraudService(fraudRepository) {
       customerId: request.customerId,
       amount: payment.bill_amount,
       billerId: payment.biller_id,
+      currentPaymentId: payment.payment_id,
       client,
     });
   }

@@ -137,7 +137,7 @@ const entries = await ledgerService.listEntries(walletId, {
   offset: 0,
   client, // optional
 });
-// each entry: DB row + { amount: "25.00", status: "COMPLETED" }
+// each entry: DB row + { amount: "25.00", status: "SENT_TO_BILLER" }
 ```
 
 ## HTTP endpoints
@@ -163,8 +163,11 @@ Wallet endpoints (owned by `wallet.routes.js`) require `Authorization: Bearer <t
   a wrong number.
 - `GET /api/wallets/:customerId/transactions?limit=50&offset=0` — newest-first
   history: `ledger_entry_id`, `entry_type`, `amount` (absolute, 2 decimals),
-  `status: "COMPLETED"`, `available_delta`, `held_delta`, `description`, `payment_id`,
-  `refund_request_id`, `created_at`. Invalid pagination returns `400`
+  `status`, `available_delta`, `held_delta`, `description`, `payment_id`,
+  `refund_request_id`, `created_at`. Status follows the linked refund request,
+  top-up or payment, so earlier holds reflect later payment outcomes. Missing
+  linked records return `UNKNOWN`. Posted commissions and standalone entries
+  return `COMPLETED`. Invalid pagination returns `400`
   (`Invalid limit` / `Invalid offset`); unknown wallet returns `404`.
 - `POST /api/wallets` — body `{ customerId }`, creates the wallet for the logged-in
   customer if missing.
@@ -176,15 +179,22 @@ from the requested `customerId` returns `403 { message: "Access denied" }`.
 
 Customer endpoints require a Bearer token:
 
-- `POST /api/topups/card` — body `{ amount, cardNumber, simulateDecline?, idempotencyKey? }`.
-  Simulated card succeeds unless `simulateDecline: true` or the card number ends with
-  `0000`. Success returns `201` with the `top_up` row (`COMPLETED`, `method: "CARD"`,
+- `POST /api/topups/card` — body `{ amount, cardNumber, simulateDecline?, idempotencyKey }`.
+  Use a simulated card number as a string of 16 digits with optional spaces.
+  Missing or malformed numbers return `400`. The optional `simulateDecline` must be
+  a boolean. Setting it to `true` forces a decline even without a number. Numbers
+  ending in `0000` also decline. Success returns `201` with the `top_up` row (`COMPLETED`, `method: "CARD"`,
   `ledger_entry_id`) and credits the wallet with a `CREDIT` ledger entry. Declined,
   zero or negative amounts return `400` with a clear message and do not change the
   balance.
 - `POST /api/topups/agent-cash` — called by an agent token, body
-  `{ customerId, amount, idempotencyKey? }`. Credits the customer wallet with no fee
+  `{ customerId, amount, idempotencyKey }`. Credits the customer wallet with no fee
   and links `agent_id` on the `top_up` row. Non-agent callers receive `403`.
+
+Both endpoints require a nonblank string `idempotencyKey` of at most 144 characters.
+Generate a unique key for each new top-up and reuse it on retries. Missing or invalid
+keys return `400`. Reusing a key with a different customer, amount, method or agent
+returns `409`.
 
 `ledger_entry.top_up_id` links the credit entry to the top-up; `topup:<idempotencyKey>`
 is the ledger idempotency key and the `top_up.idempotency_key` is unique, so repeating
