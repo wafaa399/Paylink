@@ -177,8 +177,10 @@ from the requested `customerId` returns `403 { message: "Access denied" }`.
 Customer endpoints require a Bearer token:
 
 - `POST /api/topups/card` — body `{ amount, cardNumber, simulateDecline?, idempotencyKey }`.
-  Simulated card succeeds unless `simulateDecline: true` or the card number ends with
-  `0000`. Success returns `201` with the `top_up` row (`COMPLETED`, `method: "CARD"`,
+  Use a simulated card number as a string of 16 digits with optional spaces.
+  Missing or malformed numbers return `400`. The optional `simulateDecline` must be
+  a boolean. Setting it to `true` forces a decline even without a number. Numbers
+  ending in `0000` also decline. Success returns `201` with the `top_up` row (`COMPLETED`, `method: "CARD"`,
   `ledger_entry_id`) and credits the wallet with a `CREDIT` ledger entry. Declined,
   zero or negative amounts return `400` with a clear message and do not change the
   balance.

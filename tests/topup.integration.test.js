@@ -172,6 +172,61 @@ it("concurrent agent cash top-up retries with a 144-character key credit once", 
   assert.equal(await getBalance(customerId), "10.00");
 });
 
+it("invalid simulated card inputs leave the wallet and ledger untouched", async () => {
+  const { customerId, walletId } = await createCustomer();
+  const app = createApp(pool);
+  const submit = (fields) => request(app)
+    .post("/api/topups/card")
+    .set("Authorization", authHeader(customerId))
+    .send({ amount: "200.00", idempotencyKey: randomUUID(), ...fields });
+
+  for (const cardNumber of [
+    undefined, null, "", "   ", 4111111111111111, ["4111111111111111"],
+    "411111111111111", "41111111111111111", "411111111111111a",
+  ]) {
+    const response = await submit({ cardNumber });
+    assert.equal(response.status, 400);
+    assert.equal(response.body.message, "Invalid card number");
+  }
+
+  const invalidFlag = await submit({
+    cardNumber: "4111111111111111",
+    simulateDecline: "true",
+  });
+  assert.equal(invalidFlag.status, 400);
+  assert.equal(invalidFlag.body.message, "simulateDecline must be a boolean");
+
+  const { rows } = await pool.query(
+    `SELECT cached_available_balance, cached_held_balance,
+            (SELECT COUNT(*)::INT FROM top_up WHERE wallet_id = $1) AS topups,
+            (SELECT COUNT(*)::INT FROM ledger_entry WHERE wallet_id = $1) AS entries
+     FROM wallet WHERE wallet_id = $1`,
+    [walletId],
+  );
+  assert.deepEqual(rows[0], {
+    cached_available_balance: "0.00",
+    cached_held_balance: "0.00",
+    topups: 0,
+    entries: 0,
+  });
+});
+
+it("simulated card numbers accept spaces and preserve the decline suffix", async () => {
+  const { customerId } = await createCustomer();
+  const app = createApp(pool);
+  const submit = (cardNumber) => request(app)
+    .post("/api/topups/card")
+    .set("Authorization", authHeader(customerId))
+    .send({ amount: "200.00", cardNumber, simulateDecline: false, idempotencyKey: randomUUID() });
+
+  const declined = await submit("4111 1111 1111 0000 ");
+  assert.equal(declined.status, 400);
+  assert.equal(declined.body.message, "Card declined");
+  const accepted = await submit("4111 1111 1111 1111");
+  assert.equal(accepted.status, 201);
+  assert.equal(await getBalance(customerId), "200.00");
+});
+
 it("declined, zero and negative top-ups leave the balance unchanged", async () => {
   const { customerId } = await createCustomer();
   const app = createApp(pool);
