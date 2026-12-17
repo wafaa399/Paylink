@@ -40,7 +40,7 @@ function createMockPool({
         };
       }
 
-      if (sql.includes("FROM wallet") && sql.includes("FOR UPDATE")) {
+      if (sql.includes("FROM wallet") && /FOR (NO KEY )?UPDATE/.test(sql)) {
         return {
           rows: wallet ? [wallet] : [],
         };
@@ -311,6 +311,7 @@ test("stores payment and refund references on the ledger entry", async () => {
     query.sql.includes("INSERT INTO ledger_entry"),
   );
 
+  assert.ok(mock.queries.some(({ sql }) => sql.includes("FOR NO KEY UPDATE")));
   assert.match(insert.sql, /payment_id/);
   assert.match(insert.sql, /refund_request_id/);
   assert.match(insert.sql, /top_up_id/);

@@ -9,7 +9,7 @@ function createFraudRepository(pool) {
   async function findCustomer(customerId, client) {
     const queryable = client || pool;
     const result = await queryable.query(
-      "SELECT * FROM customer WHERE customer_id = $1",
+      `SELECT * FROM customer WHERE customer_id = $1${client ? " FOR NO KEY UPDATE" : ""}`,
       [customerId],
     );
 

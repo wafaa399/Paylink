@@ -56,6 +56,34 @@ function createTestPayments(money, pay) {
   });
 }
 
+it("concurrent payments cannot reserve more than the daily limit", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const { money } = createWalletModule(pool);
+  const { rows } = await pool.query(
+    "SELECT biller_id FROM biller WHERE name = 'AquaCo'",
+  );
+  const payments = createTestPayments(money, async () => ({ status: "ACCEPTED" }));
+  await money.credit({ walletId, amount: "7000.00", idempotencyKey: randomUUID() });
+
+  const pay = () => payments.pay(randomUUID(), {
+    customerId,
+    walletId,
+    billerId: rows[0].biller_id,
+    accountRef: "123456",
+    amount: "3000.00",
+  });
+  const results = await Promise.all([pay(), pay()]);
+  const attempts = results.map(({ payment }) => payment);
+
+  assert.deepEqual(attempts.map((p) => p.status).sort(), ["REJECTED", "SENT_TO_BILLER"]);
+  const rejected = attempts.find((p) => p.status === "REJECTED");
+  assert.equal(rejected.failure_reason, "Daily limit of 5000.00 EGP exceeded");
+  assert.deepEqual(await ledgerRepository.getBalances(walletId), {
+    available_balance: "3997.50",
+    held_balance: "3002.50",
+  });
+});
+
 it("agent commission is credited once with the completed debit", async () => {
   const { customerId, walletId } = await createTestWallet();
   const agent = await createTestWallet("AGENT");

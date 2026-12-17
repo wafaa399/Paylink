@@ -60,11 +60,13 @@ function createLedgerRepository(pool) {
       return entry;
     }
 
+    // Concurrent payment inserts already hold foreign-key locks on this wallet.
+    const lock = paymentId ? "FOR NO KEY UPDATE" : "FOR UPDATE";
     const walletResult = await client.query(
       `SELECT *
        FROM wallet
        WHERE wallet_id = $1
-       FOR UPDATE`,
+       ${lock}`,
       [walletId],
     );
 
