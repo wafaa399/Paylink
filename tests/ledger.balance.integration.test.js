@@ -353,6 +353,21 @@ it("transaction history supports limit and offset pagination", async () => {
   assert.equal(secondPage.body.data[0].ledger_entry_id, entries[0].ledger_entry_id);
 });
 
+it("wallet summary uses one snapshot when a credit commits between reads", async (t) => {
+  const { customerId, walletId } = await createTestWallet();
+  const wallet = createWalletModule(pool);
+  const { getBalances } = wallet.ledgerService;
+  t.mock.method(wallet.ledgerService, "getBalances", async (...args) => {
+    await wallet.money.credit({ walletId, amount: "10.00", idempotencyKey: randomUUID() });
+    return getBalances(...args);
+  }, { times: 1 });
+
+  const before = await wallet.service.getWalletSummary(customerId);
+  assert.equal(before.available_balance, "0.00");
+  const after = await wallet.service.getWalletSummary(customerId);
+  assert.equal(after.available_balance, "10.00");
+});
+
 it("cached/ledger drift is reported loudly instead of returning a wrong balance", async () => {
   const { customerId, walletId } = await createTestWallet();
   const app = createApp(pool);

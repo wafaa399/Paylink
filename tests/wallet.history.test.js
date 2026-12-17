@@ -60,6 +60,15 @@ function createMockPool({
 } = {}) {
   return {
     calls,
+    async connect() {
+      return {
+        query: (sql, params) => {
+          if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return;
+          return this.query(sql, params);
+        },
+        release() {},
+      };
+    },
     query: async (sql, params) => {
       calls.push({ sql, params });
 

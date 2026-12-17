@@ -1,6 +1,21 @@
 function createWalletRepository(pool) {
-  async function findByCustomerId(customerId) {
-    const result = await pool.query(
+  async function withBalanceSnapshot(read) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      const result = await read(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async function findByCustomerId(customerId, client = pool) {
+    const result = await client.query(
       "SELECT * FROM wallet WHERE customer_id = $1",
       [customerId],
     );
@@ -74,6 +89,7 @@ function createWalletRepository(pool) {
   }
 
   return {
+    withBalanceSnapshot,
     findCustomerById,
     findByCustomerId,
     findById,
