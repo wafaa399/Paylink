@@ -59,17 +59,21 @@ const tieredFeeStrategy = {
   type: "TIERED",
   calculate(amountCents, config) {
     const tiers = config.tiers || [];
-    const matched = tiers.find((tier) => {
+    let matched;
+    for (const tier of tiers) {
       const minCents = parseCents(tier.min_amount);
       const maxCents =
         tier.max_amount === null || tier.max_amount === undefined
           ? null
           : parseCents(tier.max_amount);
 
-      return (
-        amountCents >= minCents && (maxCents === null || amountCents <= maxCents)
-      );
-    });
+      if (amountCents < minCents || (maxCents !== null && amountCents > maxCents)) {
+        continue;
+      }
+
+      matched = tier;
+      if (amountCents === maxCents) break;
+    }
 
     if (!matched) {
       throw new Error("No matching fee tier");
