@@ -1,5 +1,6 @@
 
 const BillerInterface = require("../biller.interface");
+const { toPiasters, fromPiasters } = require("../money");
 
 class BillerError extends Error {
     constructor(message, code, retryable = false) {
@@ -76,7 +77,7 @@ class ElectroCoAdapter extends BillerInterface {
                 throw new BillerError(
                     data.message || "ElectroCo request failed",
                     "BILLER_HTTP_ERROR",
-                    response.status >= 500 || response.status === 429
+                    response.status >= 500 || response.status === 408 || response.status === 429
                 );
             }
 
@@ -113,15 +114,19 @@ class ElectroCoAdapter extends BillerInterface {
             this.inquiryPath,
             {
                 method: "POST",
-                body: JSON.stringify({
-                    meterNumber: accountReference
-                })
+                body: JSON.stringify(this.buildInquiryBody(accountReference))
             }
         );
 
-        const amount = Number(data.amountDue);
+        let amount = null;
 
-        if (!Number.isFinite(amount) || amount <= 0) {
+        try {
+            amount = this.parseAmount(data);
+        } catch {
+            // reported below
+        }
+
+        if (!amount || amount === "0.00") {
             throw new BillerError(
                 "Invalid bill amount received",
                 "BILLER_INVALID_RESPONSE"
@@ -137,6 +142,23 @@ class ElectroCoAdapter extends BillerInterface {
         };
     }
 
+    // These three methods are what differs between API versions.
+    buildInquiryBody(accountReference) {
+        return { meterNumber: accountReference };
+    }
+
+    buildPaymentBody(payment) {
+        return {
+            meterNumber: payment.accountReference,
+            amount: Number(fromPiasters(toPiasters(payment.amount))),
+            paymentReference: payment.paymentReference
+        };
+    }
+
+    parseAmount(data) {
+        return fromPiasters(toPiasters(data.amountDue));
+    }
+
     async pay(payment) {
         if (
             !payment ||
@@ -150,11 +172,7 @@ class ElectroCoAdapter extends BillerInterface {
             this.paymentPath,
             {
                 method: "POST",
-                body: JSON.stringify({
-                    meterNumber: payment.accountReference,
-                    amount: payment.amount,
-                    paymentReference: payment.paymentReference
-                })
+                body: JSON.stringify(this.buildPaymentBody(payment))
             }
         );
 
