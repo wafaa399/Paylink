@@ -21,6 +21,7 @@ class VelocityHandler {
         customerId,
         since,
         until: at,
+        currentPaymentId: context.currentPaymentId,
       },
       context.client,
     );

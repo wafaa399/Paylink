@@ -56,6 +56,31 @@ function createTestPayments(money, pay) {
   });
 }
 
+it("velocity allows five payments and blocks the sixth attempt", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const { money } = createWalletModule(pool);
+  const { rows } = await pool.query(
+    "SELECT biller_id FROM biller WHERE name = 'AquaCo'",
+  );
+  const payments = createTestPayments(money, async () => ({ status: "SUCCESS" }));
+  await money.credit({ walletId, amount: "100.00", idempotencyKey: randomUUID() });
+
+  async function pay() {
+    const { payment } = await payments.pay(randomUUID(), {
+      customerId, walletId, billerId: rows[0].biller_id, amount: "10.00", accountRef: "123456",
+    });
+    return payment;
+  }
+
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await pay()).status, "COMPLETED");
+  }
+  const sixth = await pay();
+  assert.equal(sixth.status, "REJECTED");
+  assert.match(sixth.failure_reason, /10 minutes/);
+  assert.match((await pay()).failure_reason, /temporarily blocked/);
+});
+
 it("concurrent payments cannot reserve more than the daily limit", async () => {
   const { customerId, walletId } = await createTestWallet();
   const { money } = createWalletModule(pool);

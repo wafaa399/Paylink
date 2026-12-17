@@ -19,7 +19,7 @@ function createFraudRepository(pool) {
   async function findInitiatedPayment(client, { customerId, walletId, totalAmount }) {
     // The payment caller inserts the row in this transaction but omits its ID.
     const result = await client.query(
-      `SELECT bill_amount, biller_id FROM payment
+      `SELECT payment_id, bill_amount, biller_id FROM payment
        WHERE customer_id = $1 AND wallet_id = $2 AND total_amount = $3
          AND status = 'INITIATED' AND xmin = pg_current_xact_id_if_assigned()::xid`,
       [customerId, walletId, totalAmount],
@@ -73,7 +73,7 @@ function createFraudRepository(pool) {
   }
 
   async function countPaymentsSince(
-    { customerId, since, until },
+    { customerId, since, until, currentPaymentId = null },
     client,
   ) {
     const queryable = client || pool;
@@ -82,8 +82,9 @@ function createFraudRepository(pool) {
        FROM payment
        WHERE customer_id = $1
          AND created_at > $2
-         AND created_at <= $3`,
-      [customerId, since, until],
+         AND created_at <= $3
+         AND payment_id IS DISTINCT FROM $4::BIGINT`,
+      [customerId, since, until, currentPaymentId],
     );
 
     return result.rows[0].count;
