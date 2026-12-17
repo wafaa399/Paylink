@@ -22,6 +22,26 @@ test("Cairo day bounds follow DST in summer", () => {
   assert.equal(bounds.dayEnd.toISOString(), "2026-07-16T21:00:00.000Z");
 });
 
+test("Cairo starts the 23-hour spring day when the clock skips midnight", () => {
+  const start = new Date("2026-04-23T22:00:00Z");
+  const previous = getCairoDayBounds(new Date(start.getTime() - 1));
+  const current = getCairoDayBounds(start);
+
+  assert.deepEqual(previous.dayEnd, start);
+  assert.deepEqual(current.dayStart, start);
+  assert.deepEqual(current.dayEnd, new Date("2026-04-24T21:00:00Z"));
+});
+
+test("Cairo keeps both occurrences of the last hour in the 25-hour autumn day", () => {
+  const first = getCairoDayBounds(new Date("2026-10-29T20:30:00Z"));
+  const repeated = getCairoDayBounds(new Date("2026-10-29T21:30:00Z"));
+
+  assert.deepEqual(first, repeated);
+  assert.deepEqual(first.dayStart, new Date("2026-10-28T21:00:00Z"));
+  assert.deepEqual(first.dayEnd, new Date("2026-10-29T22:00:00Z"));
+  assert.deepEqual(getCairoDayBounds(first.dayEnd).dayStart, first.dayEnd);
+});
+
 test("blocked account handler rejects blocked status and active temporary blocks", async () => {
   const cleared = [];
   const repository = {
