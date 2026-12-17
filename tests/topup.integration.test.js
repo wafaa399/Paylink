@@ -132,6 +132,46 @@ it("repeating a top-up with the same key does not credit twice", async () => {
   assert.equal(await getBalance(customerId), "200.00");
 });
 
+it("card and agent cash top-ups require a valid idempotency key", async () => {
+  const { customerId } = await createCustomer();
+  const agent = await createCustomer({ customerType: "AGENT" });
+  const app = createApp(pool);
+
+  for (const [method, caller, fields] of [
+    ["card", customerId, { cardNumber: "4111111111111111" }],
+    ["agent-cash", agent.customerId, { customerId }],
+  ]) {
+    for (const idempotencyKey of [undefined, null, "  ", 42, "a".repeat(145)]) {
+      const response = await request(app)
+        .post(`/api/topups/${method}`)
+        .set("Authorization", authHeader(caller))
+        .send({ ...fields, amount: "10.00", idempotencyKey });
+      assert.equal(response.status, 400);
+      assert.equal(response.body.message, "Invalid idempotency key");
+    }
+  }
+
+  assert.equal(await getBalance(customerId), "0.00");
+});
+
+it("concurrent agent cash top-up retries with a 144-character key credit once", async () => {
+  const { customerId } = await createCustomer();
+  const agent = await createCustomer({ customerType: "AGENT" });
+  const app = createApp(pool);
+  const idempotencyKey = randomUUID().padEnd(144, "a");
+  const submit = () => request(app)
+    .post("/api/topups/agent-cash")
+    .set("Authorization", authHeader(agent.customerId))
+    .send({ customerId, amount: "10.00", idempotencyKey });
+
+  const [first, retry] = await Promise.all([submit(), submit()]);
+  assert.equal(first.status, 201);
+  assert.equal(retry.status, 201);
+  assert.equal(retry.body.data.top_up_id, first.body.data.top_up_id);
+  assert.equal(retry.body.data.ledger_entry_id, first.body.data.ledger_entry_id);
+  assert.equal(await getBalance(customerId), "10.00");
+});
+
 it("declined, zero and negative top-ups leave the balance unchanged", async () => {
   const { customerId } = await createCustomer();
   const app = createApp(pool);

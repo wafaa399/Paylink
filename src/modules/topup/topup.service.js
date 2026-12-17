@@ -1,4 +1,3 @@
-const { randomUUID } = require("node:crypto");
 const { parseCents, formatCents } = require("../ledger/money");
 
 const MAX_CENTS = 99999999999999n;
@@ -25,14 +24,10 @@ function createTopupService({ pool, topupRepository, ledgerService }) {
   }
 
   function normalizeKey(idempotencyKey) {
-    if (idempotencyKey === undefined || idempotencyKey === null) {
-      return randomUUID();
-    }
-
     if (
       typeof idempotencyKey !== "string" ||
       idempotencyKey.trim().length === 0 ||
-      idempotencyKey.length > 150
+      idempotencyKey.length > 150 - "topup:".length
     ) {
       throw new Error("Invalid idempotency key");
     }
