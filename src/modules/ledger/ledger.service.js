@@ -1,3 +1,5 @@
+const { parseCents, formatCents } = require("./money");
+
 function createLedgerService(ledgerRepository) {
   const allowedTypes = [
     "HOLD",
@@ -7,6 +9,42 @@ function createLedgerService(ledgerRepository) {
     "CREDIT",
     "COMMISSION",
   ];
+
+  function validateWalletId(walletId) {
+    if (!Number.isInteger(Number(walletId)) || Number(walletId) <= 0) {
+      throw new Error("Invalid wallet ID");
+    }
+  }
+
+  function normalizePagination({ limit = 50, offset = 0 } = {}) {
+    const normalizedLimit = Number(limit);
+    const normalizedOffset = Number(offset);
+
+    if (
+      !Number.isInteger(normalizedLimit) ||
+      normalizedLimit < 1 ||
+      normalizedLimit > 100
+    ) {
+      throw new Error("Invalid limit");
+    }
+
+    if (!Number.isInteger(normalizedOffset) || normalizedOffset < 0) {
+      throw new Error("Invalid offset");
+    }
+
+    return { limit: normalizedLimit, offset: normalizedOffset };
+  }
+
+  function amountFromEntry(entry) {
+    const availableDelta = parseCents(entry.available_delta);
+    const heldDelta = parseCents(entry.held_delta);
+
+    if (availableDelta !== 0n) {
+      return availableDelta < 0n ? -availableDelta : availableDelta;
+    }
+
+    return heldDelta < 0n ? -heldDelta : heldDelta;
+  }
 
   function normalizeReference(value, label) {
     if (value === undefined || value === null) {
@@ -29,15 +67,12 @@ function createLedgerService(ledgerRepository) {
       description,
       paymentId,
       refundRequestId,
+      topUpId,
     },
     options = {},
   ) {
-    // Validate wallet ID
-    if (!Number.isInteger(Number(walletId)) || Number(walletId) <= 0) {
-      throw new Error("Invalid wallet ID");
-    }
+    validateWalletId(walletId);
 
-    // Validate idempotency key
     if (
       typeof idempotencyKey !== "string" ||
       idempotencyKey.trim().length === 0 ||
@@ -46,12 +81,10 @@ function createLedgerService(ledgerRepository) {
       throw new Error("Invalid idempotency key");
     }
 
-    // Validate entry type
     if (!allowedTypes.includes(entryType)) {
       throw new Error("Invalid ledger entry type");
     }
 
-    // Validate amount
     const amountString = String(amount);
 
     if (!/^\d+(\.\d{1,2})?$/.test(amountString)) {
@@ -68,6 +101,10 @@ function createLedgerService(ledgerRepository) {
       throw new Error("Amount must be greater than zero");
     }
 
+    if (amountInCents > 99999999999999n) {
+      throw new Error("Amount is too large");
+    }
+
     if (
       description !== undefined &&
       description !== null &&
@@ -81,6 +118,7 @@ function createLedgerService(ledgerRepository) {
       refundRequestId,
       "refund request ID",
     );
+    const normalizedTopUpId = normalizeReference(topUpId, "top-up ID");
 
     const normalizedAmount =
       (amountInCents / 100n).toString() +
@@ -122,13 +160,46 @@ function createLedgerService(ledgerRepository) {
         description: description || null,
         paymentId: normalizedPaymentId,
         refundRequestId: normalizedRefundRequestId,
+        topUpId: normalizedTopUpId,
       },
       options,
     );
   }
 
+  async function getBalances(walletId, options = {}) {
+    validateWalletId(walletId);
+
+    const balances = await ledgerRepository.getBalances(
+      Number(walletId),
+      options,
+    );
+
+    return {
+      available_balance: formatCents(parseCents(balances.available_balance)),
+      held_balance: formatCents(parseCents(balances.held_balance)),
+    };
+  }
+
+  async function listEntries(walletId, { limit, offset, client } = {}) {
+    validateWalletId(walletId);
+    const pagination = normalizePagination({ limit, offset });
+
+    const entries = await ledgerRepository.listEntries(Number(walletId), {
+      ...pagination,
+      client,
+    });
+
+    return entries.map((entry) => ({
+      ...entry,
+      amount: formatCents(amountFromEntry(entry)),
+      status: "COMPLETED",
+    }));
+  }
+
   return {
     createEntry,
+    getBalances,
+    listEntries,
   };
 }
 

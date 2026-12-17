@@ -309,7 +309,8 @@ test("stores payment and refund references on the ledger entry", async () => {
 
   assert.match(insert.sql, /payment_id/);
   assert.match(insert.sql, /refund_request_id/);
-  assert.deepEqual(insert.params.slice(-2), [42, null]);
+  assert.match(insert.sql, /top_up_id/);
+  assert.deepEqual(insert.params.slice(-3), [42, null, null]);
 });
 
 test("includes references in the idempotency same request comparison", async () => {

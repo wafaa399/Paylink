@@ -4,16 +4,11 @@ const createWalletInterface = require("./wallet.interface");
 const createLedgerRepository = require("../ledger/ledger.repository");
 const createLedgerService = require("../ledger/ledger.service");
 
-/**
- * Wires the wallet repository, wallet service and the money-core interface
- * consumed by other modules.
- */
 function createWalletModule(pool) {
   const walletRepository = createWalletRepository(pool);
-  const walletService = createWalletService(walletRepository);
-
   const ledgerRepository = createLedgerRepository(pool);
   const ledgerService = createLedgerService(ledgerRepository);
+  const walletService = createWalletService(walletRepository, ledgerService);
 
   const money = createWalletInterface({ ledgerService, walletService });
 

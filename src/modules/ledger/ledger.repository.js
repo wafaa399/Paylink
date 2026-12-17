@@ -12,15 +12,14 @@ function createLedgerRepository(pool) {
       description,
       paymentId,
       refundRequestId,
+      topUpId,
     },
   ) {
-    // Lock the idempotency key to prevent concurrent duplicate requests
     await client.query(
       "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
       [idempotencyKey],
     );
 
-    // Check if this request was already processed
     const existingResult = await client.query(
       `SELECT *,
         (
@@ -31,6 +30,7 @@ function createLedgerRepository(pool) {
           AND description IS NOT DISTINCT FROM $6
           AND payment_id IS NOT DISTINCT FROM $7::BIGINT
           AND refund_request_id IS NOT DISTINCT FROM $8::BIGINT
+          AND top_up_id IS NOT DISTINCT FROM $9::BIGINT
         ) AS same_request
        FROM ledger_entry
        WHERE idempotency_key = $1`,
@@ -43,6 +43,7 @@ function createLedgerRepository(pool) {
         description ?? null,
         paymentId ?? null,
         refundRequestId ?? null,
+        topUpId ?? null,
       ],
     );
 
@@ -59,7 +60,6 @@ function createLedgerRepository(pool) {
       return entry;
     }
 
-    // Lock wallet to prevent concurrent balance updates
     const walletResult = await client.query(
       `SELECT *
        FROM wallet
@@ -78,7 +78,6 @@ function createLedgerRepository(pool) {
       throw new Error("Wallet is not active");
     }
 
-    // Insert ledger entry
     const entryResult = await client.query(
       `INSERT INTO ledger_entry (
         wallet_id,
@@ -88,9 +87,10 @@ function createLedgerRepository(pool) {
         held_delta,
         description,
         payment_id,
-        refund_request_id
+        refund_request_id,
+        top_up_id
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       RETURNING *`,
       [
         walletId,
@@ -101,10 +101,10 @@ function createLedgerRepository(pool) {
         description ?? null,
         paymentId ?? null,
         refundRequestId ?? null,
+        topUpId ?? null,
       ],
     );
 
-    // Update cached wallet balances
     const updateResult = await client.query(
       `UPDATE wallet
        SET
@@ -129,8 +129,6 @@ function createLedgerRepository(pool) {
   async function createEntry(data, options = {}) {
     const callerClient = options.client;
 
-    // When a caller passes an open client, the caller owns the transaction
-    // (ADR 0002: payment state change and money entry commit together).
     const client = callerClient || (await pool.connect());
     const ownsTransaction = !callerClient;
 
@@ -159,15 +157,14 @@ function createLedgerRepository(pool) {
         try {
           await client.query("ROLLBACK");
         } catch {
-          // Preserve the original error
+          void 0;
         }
       } else if (savepoint) {
         try {
-          // Undo only this ledger entry so the caller transaction stays usable
           await client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
           await client.query(`RELEASE SAVEPOINT ${savepoint}`);
         } catch {
-          // Preserve the original error
+          void 0;
         }
       }
 
@@ -179,8 +176,43 @@ function createLedgerRepository(pool) {
     }
   }
 
+  async function getBalances(walletId, options = {}) {
+    const queryable = options.client || pool;
+    const result = await queryable.query(
+      `SELECT
+         COALESCE(SUM(available_delta), 0)::NUMERIC(14, 2) AS available_balance,
+         COALESCE(SUM(held_delta), 0)::NUMERIC(14, 2) AS held_balance
+       FROM ledger_entry
+       WHERE wallet_id = $1`,
+      [walletId],
+    );
+
+    return (
+      result.rows[0] || {
+        available_balance: "0.00",
+        held_balance: "0.00",
+      }
+    );
+  }
+
+  async function listEntries(walletId, { limit = 50, offset = 0, client } = {}) {
+    const queryable = client || pool;
+    const result = await queryable.query(
+      `SELECT *
+       FROM ledger_entry
+       WHERE wallet_id = $1
+       ORDER BY created_at DESC, ledger_entry_id DESC
+       LIMIT $2 OFFSET $3`,
+      [walletId, limit, offset],
+    );
+
+    return result.rows;
+  }
+
   return {
     createEntry,
+    getBalances,
+    listEntries,
   };
 }
 

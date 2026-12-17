@@ -1,13 +1,4 @@
-/**
- * Money-core interface consumed by other modules.
- *
- * Every method delegates to the ledger service, which owns validation,
- * sign mapping and idempotency. Pass `client` (an open pg client inside your
- * transaction) to make the money entry commit or roll back with your own
- * changes. Never pass a client that is not inside BEGIN ... COMMIT.
- */
 function createWalletInterface({ ledgerService, walletService }) {
-  // Namespaced idempotency keys.
   const keys = {
     hold: (paymentId) => `payment:${paymentId}:hold`,
     release: (paymentId) => `payment:${paymentId}:release`,
