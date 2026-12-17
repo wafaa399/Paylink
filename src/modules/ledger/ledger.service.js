@@ -194,7 +194,7 @@ function createLedgerService(ledgerRepository) {
     return entries.map((entry) => ({
       ...entry,
       amount: formatCents(amountFromEntry(entry)),
-      status: "COMPLETED",
+      status: entry.status ?? "UNKNOWN",
     }));
   }
 

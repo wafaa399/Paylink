@@ -320,6 +320,39 @@ it("transaction history returns entries newest first with amount and status", as
   assert.equal(response.body.data[2].amount, "200.00");
 });
 
+it("transaction history follows a payment from hold through refund", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const app = createApp(pool);
+  const { money } = createWalletModule(pool);
+  const { rows } = await pool.query(
+    "SELECT biller_id FROM biller WHERE name = 'AquaCo'",
+  );
+  const payments = createTestPayments(money, async () => ({ status: "ACCEPTED" }));
+  await money.credit({ walletId, amount: "30.00", idempotencyKey: randomUUID() });
+  const { payment } = await payments.pay(randomUUID(), {
+    customerId, walletId, billerId: rows[0].biller_id, amount: "20.00", accountRef: "123456",
+  });
+
+  async function history() {
+    const response = await request(app)
+      .get(`/api/wallets/${customerId}/transactions`)
+      .set("Authorization", authHeader(customerId));
+    assert.equal(response.status, 200);
+    return response.body.data.map((entry) => [entry.entry_type, entry.status]);
+  }
+
+  assert.deepEqual(await history(), [
+    ["HOLD", "SENT_TO_BILLER"],
+    ["CREDIT", "COMPLETED"],
+  ]);
+  await payments.applyResult(payment.payment_reference, { status: "FAILED" }, "callback");
+  assert.deepEqual(await history(), [
+    ["RELEASE", "REFUNDED"],
+    ["HOLD", "REFUNDED"],
+    ["CREDIT", "COMPLETED"],
+  ]);
+});
+
 it("transaction history supports limit and offset pagination", async () => {
   const { customerId, walletId } = await createTestWallet();
   const app = createApp(pool);

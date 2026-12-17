@@ -35,6 +35,7 @@ const mockEntries = [
     held_delta: "25.00",
     description: "Payment hold",
     payment_id: 42,
+    status: "SENT_TO_BILLER",
     refund_request_id: null,
     created_at: "2026-12-17T10:00:00.000Z",
   },
@@ -47,6 +48,7 @@ const mockEntries = [
     held_delta: "0.00",
     description: "Top up",
     payment_id: null,
+    status: "COMPLETED",
     refund_request_id: null,
     created_at: "2026-12-17T09:00:00.000Z",
   },
@@ -80,7 +82,7 @@ function createMockPool({
         return { rows: [balances] };
       }
 
-      if (sql.includes("ORDER BY created_at DESC")) {
+      if (sql.includes("ORDER BY l.created_at DESC")) {
         return { rows: entries };
       }
 
@@ -150,13 +152,13 @@ test("GET /api/wallets/:customerId/transactions returns history with amount and 
   assert.equal(response.body.data[0].ledger_entry_id, 2);
   assert.equal(response.body.data[0].entry_type, "HOLD");
   assert.equal(response.body.data[0].amount, "25.00");
-  assert.equal(response.body.data[0].status, "COMPLETED");
+  assert.equal(response.body.data[0].status, "SENT_TO_BILLER");
   assert.equal(response.body.data[0].created_at, "2026-12-17T10:00:00.000Z");
   assert.equal(response.body.data[1].amount, "175.00");
   assert.equal(response.body.data[1].status, "COMPLETED");
 
   const submitQuery = pool.calls.find((call) =>
-    call.sql.includes("ORDER BY created_at DESC"),
+    call.sql.includes("ORDER BY l.created_at DESC"),
   );
   assert.deepEqual(submitQuery.params, [1, 50, 0]);
 });
@@ -172,7 +174,7 @@ test("GET /api/wallets/:customerId/transactions forwards validated limit and off
   assert.equal(response.status, 200);
 
   const submitQuery = pool.calls.find((call) =>
-    call.sql.includes("ORDER BY created_at DESC"),
+    call.sql.includes("ORDER BY l.created_at DESC"),
   );
   assert.deepEqual(submitQuery.params, [1, 10, 5]);
 });
@@ -295,6 +297,7 @@ test("ledger service decorates entries with absolute amount and status", async (
       available_delta: "0.00",
       held_delta: "-10.50",
       description: "Capture",
+      status: "COMPLETED",
     },
     {
       ledger_entry_id: 2,
@@ -326,6 +329,7 @@ test("ledger service decorates entries with absolute amount and status", async (
   assert.equal(entries[0].amount, "10.50");
   assert.equal(entries[0].status, "COMPLETED");
   assert.equal(entries[1].amount, "25.00");
+  assert.equal(entries[1].status, "UNKNOWN");
   assert.equal(entries[2].amount, "0.40");
   assert.equal(entries[2].entry_type, "COMMISSION");
 });

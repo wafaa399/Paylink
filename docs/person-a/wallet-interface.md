@@ -137,7 +137,7 @@ const entries = await ledgerService.listEntries(walletId, {
   offset: 0,
   client, // optional
 });
-// each entry: DB row + { amount: "25.00", status: "COMPLETED" }
+// each entry: DB row + { amount: "25.00", status: "SENT_TO_BILLER" }
 ```
 
 ## HTTP endpoints
@@ -163,8 +163,11 @@ Wallet endpoints (owned by `wallet.routes.js`) require `Authorization: Bearer <t
   a wrong number.
 - `GET /api/wallets/:customerId/transactions?limit=50&offset=0` — newest-first
   history: `ledger_entry_id`, `entry_type`, `amount` (absolute, 2 decimals),
-  `status: "COMPLETED"`, `available_delta`, `held_delta`, `description`, `payment_id`,
-  `refund_request_id`, `created_at`. Invalid pagination returns `400`
+  `status`, `available_delta`, `held_delta`, `description`, `payment_id`,
+  `refund_request_id`, `created_at`. Status follows the linked refund request,
+  top-up or payment, so earlier holds reflect later payment outcomes. Missing
+  linked records return `UNKNOWN`. Posted commissions and standalone entries
+  return `COMPLETED`. Invalid pagination returns `400`
   (`Invalid limit` / `Invalid offset`); unknown wallet returns `404`.
 - `POST /api/wallets` — body `{ customerId }`, creates the wallet for the logged-in
   customer if missing.

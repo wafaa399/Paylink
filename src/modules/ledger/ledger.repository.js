@@ -238,10 +238,21 @@ function createLedgerRepository(pool) {
   async function listEntries(walletId, { limit = 50, offset = 0, client } = {}) {
     const queryable = client || pool;
     const result = await queryable.query(
-      `SELECT *
-       FROM ledger_entry
-       WHERE wallet_id = $1
-       ORDER BY created_at DESC, ledger_entry_id DESC
+      `SELECT l.*,
+              CASE
+                WHEN l.refund_request_id IS NOT NULL THEN r.status
+                WHEN l.top_up_id IS NOT NULL THEN t.status
+                WHEN l.payment_id IS NOT NULL AND l.entry_type <> 'COMMISSION' THEN p.status
+                ELSE 'COMPLETED'
+              END AS status
+       FROM ledger_entry l
+       JOIN wallet w ON w.wallet_id = l.wallet_id
+       LEFT JOIN payment p ON p.payment_id = l.payment_id AND p.wallet_id = l.wallet_id
+       LEFT JOIN top_up t ON t.top_up_id = l.top_up_id AND t.wallet_id = l.wallet_id
+       LEFT JOIN refund_request r ON r.refund_request_id = l.refund_request_id
+         AND r.customer_id = w.customer_id
+       WHERE l.wallet_id = $1
+       ORDER BY l.created_at DESC, l.ledger_entry_id DESC
        LIMIT $2 OFFSET $3`,
       [walletId, limit, offset],
     );
