@@ -62,6 +62,10 @@ function createWalletInterface({
       throw new Error("Payment does not match hold");
     }
 
+    if (payment.agent_id) {
+      await walletRepository.requireAgentWallet(client, payment.agent_id);
+    }
+
     try {
       await apply("HOLD", paymentInput(client, payment, keys.hold));
       return true;
@@ -80,8 +84,27 @@ function createWalletInterface({
     return apply("RELEASE", paymentInput(input, payment, keys.release));
   }
 
-  function capture(client, payment) {
-    return debit(paymentInput(client, payment, keys.debit));
+  async function capture(client, payment) {
+    if (payment.status !== "COMPLETED") {
+      throw new Error("Only completed payments can be captured");
+    }
+
+    const entry = await debit(paymentInput(client, payment, keys.debit));
+    if (payment.agent_id && payment.commission_amount !== "0.00") {
+      const walletId = await walletRepository.requireAgentWallet(
+        client,
+        payment.agent_id,
+      );
+      await commission({
+        walletId,
+        amount: payment.commission_amount,
+        paymentId: payment.payment_id,
+        idempotencyKey: keys.commission(payment.payment_id),
+        client,
+      });
+    }
+
+    return entry;
   }
 
   const debit = (input) => apply("DEBIT", input);

@@ -25,12 +25,12 @@ function authHeader(customerId) {
 
 const it = pool.dbConfigured() ? test : (name, fn) => test.skip(name, fn);
 
-async function createTestWallet() {
+async function createTestWallet(type = "CUSTOMER") {
   const customerResult = await pool.query(
     `INSERT INTO customer (full_name, customer_type)
      VALUES ($1, $2)
      RETURNING customer_id`,
-    ["Balance History Integration Test", "CUSTOMER"],
+    ["Balance History Integration Test", type],
   );
 
   const customerId = customerResult.rows[0].customer_id;
@@ -45,6 +45,70 @@ async function createTestWallet() {
   return { customerId, walletId: walletResult.rows[0].wallet_id };
 }
 
+function createTestPayments(money, pay) {
+  return createPaymentService({
+    repository: createPaymentRepository(pool),
+    wallet: money,
+    fees: createFeeService(createFeesRepository(pool)),
+    fraud: createFraudService(createFraudRepository(pool)),
+    billerFactory: { getAdapter: () => ({ pay }) },
+    notifier: { notify: async () => {} },
+  });
+}
+
+it("agent commission is credited once with the completed debit", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const agent = await createTestWallet("AGENT");
+  const { money } = createWalletModule(pool);
+  const { rows } = await pool.query(
+    "SELECT biller_id FROM biller WHERE name = 'AquaCo'",
+  );
+  const payments = createTestPayments(money, async () => ({ status: "ACCEPTED" }));
+  const input = {
+    customerId, walletId, agentId: agent.customerId,
+    billerId: rows[0].biller_id, amount: "20.00", accountRef: "123456",
+  };
+  await money.credit({ walletId, amount: "30.00", idempotencyKey: randomUUID() });
+  await assert.rejects(
+    payments.pay(randomUUID(), { ...input, agentId: customerId }),
+    /Active agent wallet required/,
+  );
+
+  const failed = await payments.pay(randomUUID(), input);
+  await payments.applyResult(failed.payment.payment_reference, { status: "FAILED" }, "callback");
+  assert.deepEqual(await ledgerRepository.listEntries(agent.walletId), []);
+
+  const { payment } = await payments.pay(randomUUID(), input);
+  const complete = () => payments.applyResult(
+    payment.payment_reference, { status: "SUCCESS" }, "callback",
+  );
+  const setAgentStatus = (status) => pool.query(
+    "UPDATE wallet SET status = $1 WHERE wallet_id = $2",
+    [status, agent.walletId],
+  );
+
+  await setAgentStatus("FROZEN");
+  await assert.rejects(complete(), /Active agent wallet required/);
+  assert.equal((await payments.getByReference(payment.payment_reference)).status, "SENT_TO_BILLER");
+  assert.equal((await ledgerRepository.getBalances(walletId)).held_balance, "22.50");
+  await setAgentStatus("ACTIVE");
+
+  const completed = await complete();
+  await complete();
+  await createPaymentRepository(pool).transaction((client) => money.capture(client, completed));
+
+  const entries = await ledgerRepository.listEntries(agent.walletId);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].entry_type, "COMMISSION");
+  assert.equal(entries[0].payment_id, payment.payment_id);
+  assert.equal(entries[0].available_delta, "1.00");
+  assert.equal((await ledgerRepository.getBalances(agent.walletId)).available_balance, "1.00");
+  assert.deepEqual(await ledgerRepository.getBalances(walletId), {
+    available_balance: "7.50",
+    held_balance: "0.00",
+  });
+});
+
 it("payments check the bill before fees and hold the full total", async () => {
   const { customerId, walletId } = await createTestWallet();
   const { money } = createWalletModule(pool);
@@ -53,14 +117,7 @@ it("payments check the bill before fees and hold the full total", async () => {
   );
   const billerId = rows[0].biller_id;
   let status = "FAILED";
-  const payments = createPaymentService({
-    repository: createPaymentRepository(pool),
-    wallet: money,
-    fees: createFeeService(createFeesRepository(pool)),
-    fraud: createFraudService(createFraudRepository(pool)),
-    billerFactory: { getAdapter: () => ({ pay: async () => ({ status }) }) },
-    notifier: { notify: async () => {} },
-  });
+  const payments = createTestPayments(money, async () => ({ status }));
 
   async function pay(amount) {
     const { payment } = await payments.pay(randomUUID(), {
