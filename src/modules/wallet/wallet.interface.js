@@ -1,4 +1,8 @@
-function createWalletInterface({ ledgerService, walletService }) {
+function createWalletInterface({
+  ledgerService,
+  walletService,
+  walletRepository,
+}) {
   const keys = {
     hold: (paymentId) => `payment:${paymentId}:hold`,
     release: (paymentId) => `payment:${paymentId}:release`,
@@ -33,8 +37,53 @@ function createWalletInterface({ ledgerService, walletService }) {
     );
   }
 
-  const hold = (input) => apply("HOLD", input);
-  const release = (input) => apply("RELEASE", input);
+  function paymentInput(client, payment, key) {
+    if (!client || !payment.payment_id) {
+      throw new Error("Payment ID and transaction client are required");
+    }
+
+    return {
+      walletId: payment.wallet_id,
+      amount: payment.total_amount,
+      paymentId: payment.payment_id,
+      idempotencyKey: key(payment.payment_id),
+      client,
+    };
+  }
+
+  async function hold(input, request) {
+    if (request === undefined) {
+      return apply("HOLD", input);
+    }
+
+    const client = input;
+    const payment = await walletRepository.findPaymentForHold(client, request);
+    if (!payment) {
+      throw new Error("Payment does not match hold");
+    }
+
+    try {
+      await apply("HOLD", paymentInput(client, payment, keys.hold));
+      return true;
+    } catch (error) {
+      if (error.message === "Insufficient wallet balance") {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  function release(input, payment) {
+    if (payment === undefined) {
+      return apply("RELEASE", input);
+    }
+    return apply("RELEASE", paymentInput(input, payment, keys.release));
+  }
+
+  function capture(client, payment) {
+    return debit(paymentInput(client, payment, keys.debit));
+  }
+
   const debit = (input) => apply("DEBIT", input);
   const credit = (input) => apply("CREDIT", input);
   const refund = (input) => apply("REFUND", input);
@@ -46,6 +95,7 @@ function createWalletInterface({ ledgerService, walletService }) {
 
   return {
     hold,
+    capture,
     release,
     debit,
     credit,

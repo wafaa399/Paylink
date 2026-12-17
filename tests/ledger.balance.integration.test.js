@@ -4,6 +4,13 @@ const { randomUUID } = require("node:crypto");
 const request = require("supertest");
 
 const pool = require("./helpers/test-db");
+const createPaymentService = require("../src/modules/payments/payment.service");
+const createFeeService = require("../src/modules/fees/fee.service");
+const createFeesRepository = require("../src/modules/fees/fees.repository");
+const createFraudService = require("../src/modules/fraud/fraud.service");
+const { createFraudRepository } = require("../src/modules/fraud/fraud.repository");
+const createWalletModule = require("../src/modules/wallet");
+const createPaymentRepository = require("../src/modules/payments/payment.repository");
 const createApp = require("../src/app");
 const createLedgerRepository = require("../src/modules/ledger/ledger.repository");
 const createLedgerService = require("../src/modules/ledger/ledger.service");
@@ -37,6 +44,56 @@ async function createTestWallet() {
 
   return { customerId, walletId: walletResult.rows[0].wallet_id };
 }
+
+it("payments check the bill before fees and hold the full total", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const { money } = createWalletModule(pool);
+  const { rows } = await pool.query(
+    "SELECT biller_id FROM biller WHERE name = 'AquaCo'",
+  );
+  const billerId = rows[0].biller_id;
+  let status = "FAILED";
+  const payments = createPaymentService({
+    repository: createPaymentRepository(pool),
+    wallet: money,
+    fees: createFeeService(createFeesRepository(pool)),
+    fraud: createFraudService(createFraudRepository(pool)),
+    billerFactory: { getAdapter: () => ({ pay: async () => ({ status }) }) },
+    notifier: { notify: async () => {} },
+  });
+
+  async function pay(amount) {
+    const { payment } = await payments.pay(randomUUID(), {
+      customerId, walletId, billerId, amount, accountRef: "123456",
+    });
+    return payment;
+  }
+
+  await money.credit({ walletId, amount: "30.00", idempotencyKey: randomUUID() });
+  assert.match((await pay("4.99")).failure_reason, /Minimum payment/);
+  assert.equal((await pay("5000.00")).failure_reason, "Insufficient funds");
+
+  const refused = await pay("20.00");
+  assert.equal(refused.status, "REFUNDED");
+  status = "SUCCESS";
+  const paid = await pay("20.00");
+  assert.equal(paid.status, "COMPLETED");
+  assert.equal(paid.total_amount, "22.50");
+  assert.equal(paid.commission_amount, "0.00");
+
+  const entries = await ledgerRepository.listEntries(walletId);
+  assert.deepEqual(entries.map((row) => [row.entry_type, row.payment_id]), [
+    ["DEBIT", paid.payment_id],
+    ["HOLD", paid.payment_id],
+    ["RELEASE", refused.payment_id],
+    ["HOLD", refused.payment_id],
+    ["CREDIT", null],
+  ]);
+  assert.deepEqual(await ledgerRepository.getBalances(walletId), {
+    available_balance: "7.50",
+    held_balance: "0.00",
+  });
+});
 
 it("wallet balance returned by the API equals the sum of ledger entries", async () => {
   const { customerId, walletId } = await createTestWallet();

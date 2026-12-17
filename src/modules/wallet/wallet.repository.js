@@ -17,6 +17,16 @@ function createWalletRepository(pool) {
     return result.rows[0] || null;
   }
 
+  async function findPaymentForHold(client, { reference, walletId, amount }) {
+    const result = await client.query(
+      `SELECT payment_id, wallet_id, total_amount FROM payment
+       WHERE payment_reference = $1 AND wallet_id = $2 AND total_amount = $3`,
+      [reference, walletId, amount],
+    );
+
+    return result.rows[0] || null;
+  }
+
   async function create(customerId) {
     try {
       const result = await pool.query(
@@ -49,6 +59,7 @@ function createWalletRepository(pool) {
     findCustomerById,
     findByCustomerId,
     findById,
+    findPaymentForHold,
     create,
   };
 }

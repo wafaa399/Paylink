@@ -83,7 +83,17 @@ function createFraudService(fraudRepository) {
     });
   }
 
-  return { checkPayment };
+  async function check(client, request) {
+    const payment = await fraudRepository.findInitiatedPayment(client, request);
+    return checkPayment({
+      customerId: request.customerId,
+      amount: payment.bill_amount,
+      billerId: payment.biller_id,
+      client,
+    });
+  }
+
+  return { checkPayment, check };
 }
 
 module.exports = createFraudService;

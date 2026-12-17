@@ -68,13 +68,7 @@ function createFeeService(feesRepository) {
     };
   }
 
-  async function getCommission({ billerId, feeCents, at, client }) {
-    const rate = await feesRepository.findActiveCommissionRate({
-      billerId,
-      at,
-      client,
-    });
-
+  function getCommission(feeCents, rate) {
     if (!rate) {
       return roundDivide(feeCents * DEFAULT_COMMISSION_PERCENT, 1000000n);
     }
@@ -90,7 +84,7 @@ function createFeeService(feesRepository) {
     });
   }
 
-  async function quote({ billerId, amount, at = new Date(), client } = {}) {
+  async function buildQuote({ billerId, amount, at = new Date(), client } = {}) {
     const numericBillerId = Number(billerId);
 
     if (!Number.isInteger(numericBillerId) || numericBillerId <= 0) {
@@ -129,9 +123,8 @@ function createFeeService(feesRepository) {
       at,
       client,
     });
-    const commissionCents = await getCommission({
+    const rate = await feesRepository.findActiveCommissionRate({
       billerId: numericBillerId,
-      feeCents: result.feeCents,
       at,
       client,
     });
@@ -145,7 +138,24 @@ function createFeeService(feesRepository) {
       fee_config_id: result.feeConfigId,
       fee_type: result.feeType,
       promotion_applied: result.promotionApplied,
-      commission: formatCents(commissionCents),
+      commission: formatCents(getCommission(result.feeCents, rate)),
+      commission_rate_id: rate?.commission_rate_id ?? null,
+    };
+  }
+
+  async function quote(input) {
+    const result = await buildQuote(input);
+    delete result.commission_rate_id;
+    return result;
+  }
+
+  async function calculate(client, { billerId, billAmount, agentId }) {
+    const result = await buildQuote({ billerId, amount: billAmount, client });
+    return {
+      fee: result.fee,
+      feeConfigId: result.fee_config_id,
+      commission: agentId ? result.commission : "0.00",
+      commissionRateId: agentId ? result.commission_rate_id : null,
     };
   }
 
@@ -161,7 +171,7 @@ function createFeeService(feesRepository) {
     };
   }
 
-  return { quote, calculateForPayment };
+  return { quote, calculateForPayment, calculate };
 }
 
 module.exports = createFeeService;
