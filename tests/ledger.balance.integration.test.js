@@ -159,15 +159,19 @@ it("payments check the bill before fees and hold the full total", async () => {
   assert.equal(paid.status, "COMPLETED");
   assert.equal(paid.total_amount, "22.50");
   assert.equal(paid.commission_amount, "0.00");
+  await createPaymentRepository(pool).transaction((client) => money.capture(client, paid));
 
   const entries = await ledgerRepository.listEntries(walletId);
   assert.deepEqual(entries.map((row) => [row.entry_type, row.payment_id]), [
+    ["FEE_INCOME", paid.payment_id],
     ["DEBIT", paid.payment_id],
     ["HOLD", paid.payment_id],
     ["RELEASE", refused.payment_id],
     ["HOLD", refused.payment_id],
     ["CREDIT", null],
   ]);
+  assert.equal(entries[0].held_delta, "-2.50");
+  assert.equal(entries[1].held_delta, "-20.00");
   assert.deepEqual(await ledgerRepository.getBalances(walletId), {
     available_balance: "7.50",
     held_balance: "0.00",

@@ -7,6 +7,7 @@ function createWalletInterface({
     hold: (paymentId) => `payment:${paymentId}:hold`,
     release: (paymentId) => `payment:${paymentId}:release`,
     debit: (paymentId) => `payment:${paymentId}:debit`,
+    fee: (paymentId) => `payment:${paymentId}:fee`,
     commission: (paymentId) => `payment:${paymentId}:commission`,
     refund: (refundRequestId) => `refund:${refundRequestId}`,
     topUp: (topUpId) => `topup:${topUpId}`,
@@ -89,7 +90,17 @@ function createWalletInterface({
       throw new Error("Only completed payments can be captured");
     }
 
-    const entry = await debit(paymentInput(client, payment, keys.debit));
+    const entry = await debit({
+      ...paymentInput(client, payment, keys.debit),
+      amount: payment.bill_amount,
+    });
+    if (payment.fee_amount !== "0.00") {
+      await apply("FEE_INCOME", {
+        ...paymentInput(client, payment, keys.fee),
+        amount: payment.fee_amount,
+      });
+    }
+
     if (payment.agent_id && payment.commission_amount !== "0.00") {
       const walletId = await walletRepository.requireAgentWallet(
         client,

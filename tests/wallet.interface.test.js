@@ -118,6 +118,23 @@ test("passes payment and refund references to the ledger", async () => {
   assert.equal(ledger.calls[1].data.refundRequestId, 9);
 });
 
+test("capturing a payment with a free promotion posts only the bill", async () => {
+  const ledger = createMockLedgerService();
+  const wallet = createInterface(ledger.service);
+  await wallet.capture({}, {
+    status: "COMPLETED",
+    payment_id: 42,
+    wallet_id: 1,
+    bill_amount: "20.00",
+    fee_amount: "0.00",
+    total_amount: "20.00",
+  });
+
+  assert.equal(ledger.calls.length, 1);
+  assert.equal(ledger.calls[0].data.entryType, "DEBIT");
+  assert.equal(ledger.calls[0].data.amount, "20.00");
+});
+
 test("builds namespaced idempotency keys", () => {
   const wallet = createInterface();
 

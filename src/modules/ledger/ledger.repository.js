@@ -145,6 +145,7 @@ function createLedgerRepository(pool) {
                   WHEN 'HOLD' THEN 'Reserve funds for payment'
                   WHEN 'RELEASE' THEN 'Release payment hold'
                   WHEN 'DEBIT' THEN 'Capture payment'
+                  WHEN 'FEE_INCOME' THEN 'Collect payment service fee'
                   WHEN 'COMMISSION' THEN 'Credit agent commission'
                   WHEN 'REFUND' THEN 'Refund payment'
                   ELSE 'Credit wallet'
