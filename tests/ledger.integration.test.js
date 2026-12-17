@@ -311,13 +311,21 @@ it("Concurrent holds cannot overspend wallet balance", async () => {
   );
 
   const walletResult = await pool.query(
-    `INSERT INTO wallet (customer_id, cached_available_balance)
-     VALUES ($1, $2)
+    `INSERT INTO wallet (customer_id)
+     VALUES ($1)
      RETURNING wallet_id`,
-    [customerResult.rows[0].customer_id, 100],
+    [customerResult.rows[0].customer_id],
   );
 
   const walletId = walletResult.rows[0].wallet_id;
+
+  await ledgerRepository.createEntry({
+    walletId,
+    idempotencyKey: randomUUID(),
+    entryType: "CREDIT",
+    availableDelta: "100.00",
+    heldDelta: "0.00",
+  });
 
   const createHold = (key) =>
     ledgerRepository.createEntry({
@@ -359,12 +367,15 @@ it("Concurrent holds cannot overspend wallet balance", async () => {
   assert.equal(wallet.rows[0].cached_available_balance, "30.00");
   assert.equal(wallet.rows[0].cached_held_balance, "70.00");
 
-  const entries = await pool.query(
-    "SELECT COUNT(*) FROM ledger_entry WHERE wallet_id = $1",
-    [walletId],
-  );
+  const balances = await ledgerRepository.getBalances(walletId);
+  assert.equal(balances.available_balance, wallet.rows[0].cached_available_balance);
+  assert.equal(balances.held_balance, wallet.rows[0].cached_held_balance);
 
-  assert.equal(entries.rows[0].count, "1");
+  const entries = await ledgerRepository.listEntries(walletId);
+  assert.deepEqual(
+    entries.map((entry) => entry.entry_type),
+    ["HOLD", "CREDIT"],
+  );
 });
 
 it("commits and rolls back with the caller transaction", async () => {
