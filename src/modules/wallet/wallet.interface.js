@@ -20,6 +20,7 @@ function createWalletInterface({
       idempotencyKey,
       paymentId,
       refundRequestId,
+      topUpId,
       description,
       client,
     } = input;
@@ -33,6 +34,7 @@ function createWalletInterface({
         description,
         paymentId,
         refundRequestId,
+        topUpId,
       },
       { client },
     );

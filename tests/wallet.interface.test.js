@@ -92,7 +92,7 @@ test("passes the caller database client to the ledger", async () => {
   assert.equal(ledger.calls[0].options.client, client);
 });
 
-test("passes payment and refund references to the ledger", async () => {
+test("passes payment, refund and top-up references to the ledger", async () => {
   const ledger = createMockLedgerService();
   const wallet = createWalletInterface({
     ledgerService: ledger.service,
@@ -116,6 +116,15 @@ test("passes payment and refund references to the ledger", async () => {
   });
 
   assert.equal(ledger.calls[1].data.refundRequestId, 9);
+
+  await wallet.credit({
+    walletId: 1,
+    amount: "200.00",
+    idempotencyKey: "test-key-3",
+    topUpId: 17,
+  });
+
+  assert.equal(ledger.calls[2].data.topUpId, 17);
 });
 
 test("capturing a payment with a free promotion posts only the bill", async () => {
