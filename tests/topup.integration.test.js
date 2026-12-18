@@ -329,3 +329,23 @@ it("top-up endpoints require authentication", async () => {
 test.after(async () => {
   await pool.end();
 });
+
+test("card retries cannot reuse a key from an adjacent BIGINT customer", async () => {
+  const createTopupService = require("../src/modules/topup/topup.service");
+  const service = createTopupService({
+    pool: { connect: async () => ({ query() {}, release() {} }) },
+    topupRepository: {
+      lockIdempotencyKey() {},
+      findByIdempotencyKey() {
+        return { customer_id: "9007199254740992", agent_id: null, amount: "10.00", method: "CARD" };
+      },
+    },
+  });
+
+  await assert.rejects(service.topUpCard({
+    customerId: "9007199254740993",
+    amount: "10.00",
+    cardNumber: "4111111111111111",
+    idempotencyKey: "retry",
+  }), /Idempotency key already used/);
+});

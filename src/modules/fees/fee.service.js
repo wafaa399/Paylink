@@ -1,4 +1,4 @@
-const { parseCents, formatCents } = require("../ledger/money");
+const { normalizeId, parseCents, formatCents } = require("../ledger/money");
 const {
   calculateFeeCents,
   clampFee,
@@ -38,8 +38,8 @@ function createFeeService(feesRepository) {
       configs.find(
         (config) =>
           config.fee_type === "PROMOTIONAL" &&
-          Number(config.base_fee_config_id) ===
-            Number(baseConfig.fee_config_id),
+          String(config.base_fee_config_id) ===
+            String(baseConfig.fee_config_id),
       ) || null;
 
     return { baseConfig, promotion };
@@ -85,11 +85,7 @@ function createFeeService(feesRepository) {
   }
 
   async function buildQuote({ billerId, amount, at = new Date(), client } = {}) {
-    const numericBillerId = Number(billerId);
-
-    if (!Number.isInteger(numericBillerId) || numericBillerId <= 0) {
-      throw new Error("Invalid biller ID");
-    }
+    const numericBillerId = normalizeId(billerId, "biller ID");
 
     const amountString = String(amount ?? "");
 

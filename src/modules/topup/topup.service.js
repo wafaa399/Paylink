@@ -1,4 +1,4 @@
-const { parseCents, formatCents } = require("../ledger/money");
+const { normalizeId, parseCents, formatCents } = require("../ledger/money");
 
 const MAX_CENTS = 99999999999999n;
 
@@ -37,12 +37,12 @@ function createTopupService({ pool, topupRepository, ledgerService }) {
 
   function isSameRequest(existing, request) {
     return (
-      Number(existing.customer_id) === Number(request.customerId) &&
+      String(existing.customer_id) === String(request.customerId) &&
       parseCents(existing.amount) === parseCents(request.amount) &&
       existing.method === request.method &&
       (existing.agent_id === null
         ? request.agentId === null || request.agentId === undefined
-        : Number(existing.agent_id) === Number(request.agentId))
+        : String(existing.agent_id) === String(request.agentId))
     );
   }
 
@@ -171,7 +171,7 @@ function createTopupService({ pool, topupRepository, ledgerService }) {
     }
 
     return completeTopUp({
-      customerId: Number(customerId),
+      customerId: normalizeId(customerId, "customer ID"),
       walletId: null,
       agentId: null,
       amount: normalizedAmount,
@@ -181,15 +181,8 @@ function createTopupService({ pool, topupRepository, ledgerService }) {
   }
 
   async function topUpAgentCash({ agentId, customerId, amount, idempotencyKey }) {
-    const numericAgentId = Number(agentId);
-    const numericCustomerId = Number(customerId);
-
-    if (
-      !Number.isInteger(numericCustomerId) ||
-      numericCustomerId <= 0
-    ) {
-      throw new Error("Invalid customer ID");
-    }
+    const numericAgentId = normalizeId(agentId, "agent ID");
+    const numericCustomerId = normalizeId(customerId, "customer ID");
 
     const normalizedAmount = normalizeAmount(amount);
     const key = normalizeKey(idempotencyKey);
