@@ -57,9 +57,9 @@ scaling at this stage.
    `AUTH_SECRET` through a deployment override or secret store. The checked-in
    Compose configuration omits it, so the token module falls back to a development key.
 5. Start the app and check `GET /health` for database connectivity. Payment routes
-   currently require `PAYMENT_USE_STUBS=true` in `src/server.js`. This mode moves
-   no money. Before a live release, connect the real services and verify capture,
-   duplicate requests, timeout recovery and an unaffected biller during an outage.
+   use the real Wallet, Fees, Fraud and Notification modules (`src/compose-payments.js`).
+   Before a live release, verify capture, duplicate requests, timeout recovery and an
+   unaffected biller during an outage.
    Coordinate retry workers before adding replicas to avoid duplicate re-queries.
 6. If the release fails, restore the last compatible app image. Stop writes before
    database recovery and reconcile any payments since the backup. Test restoration

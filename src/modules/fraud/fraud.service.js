@@ -75,15 +75,16 @@ function createFraudService(fraudRepository) {
   }
 
   async function check(client, request) {
-    const payment = await fraudRepository.findInitiatedPayment(client, request);
-    return checkPayment({
-      customerId: request.customerId,
-      amount: payment.bill_amount,
-      billerId: payment.biller_id,
-      currentPaymentId: payment.payment_id,
-      client,
-    });
-  }
+  const payment = await fraudRepository.findInitiatedPayment(client, request);
+
+  return checkPayment({
+    customerId: request.customerId,
+    amount: request.totalAmount,
+    billerId: payment.biller_id,
+    currentPaymentId: payment.payment_id,
+    client,
+  });
+}
 
   return { checkPayment, check };
 }
