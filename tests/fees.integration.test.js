@@ -197,3 +197,44 @@ it("fee quotes check the wallet capacity after adding the fee", async () => {
   assert.equal(overflow.status, 400);
   assert.equal(overflow.body.message, "Amount is too large");
 });
+
+it("a free promotion applies only to its biller from the start until the end", async () => {
+  const fees = createFeeService(createFeesRepository(pool));
+  const electroCo = await billerIdByName("ElectroCo");
+  const aquaCo = await billerIdByName("AquaCo");
+  const start = Date.now() + 60000;
+  const end = start + 3600000;
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+    const base = await fees.quote({ billerId: electroCo, amount: "100.00", client });
+    await client.query(
+      `INSERT INTO fee_config (
+         biller_id, fee_type, promotion_type, base_fee_config_id,
+         is_active, effective_from, effective_to
+       ) VALUES ($1, 'PROMOTIONAL', 'FREE', $2, true, $3, $4)`,
+      [electroCo, base.fee_config_id, new Date(start), new Date(end)],
+    );
+
+    for (const [billerId, time, free] of [
+      [electroCo, start - 1, false],
+      [electroCo, start, true],
+      [electroCo, end - 1, true],
+      [electroCo, end, false],
+      [aquaCo, start, false],
+    ]) {
+      const quote = await fees.quote({
+        billerId, amount: "100.00", at: new Date(time), client,
+      });
+
+      assert.equal(quote.promotion_applied, free);
+      assert.equal(quote.fee, free ? "0.00" : "2.50");
+      assert.equal(quote.total, free ? "100.00" : "102.50");
+      assert.equal(quote.commission, free ? "0.00" : "1.00");
+    }
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+  }
+});
