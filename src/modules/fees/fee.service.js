@@ -3,6 +3,7 @@ const {
   calculateFeeCents,
   clampFee,
   roundDivide,
+  roundToCents,
   toScaled,
 } = require("./strategies/fixedFee");
 
@@ -74,7 +75,7 @@ function createFeeService(feesRepository) {
     }
 
     if (rate.commission_type === "FLAT") {
-      const flat = parseCents(rate.commission_value);
+      const flat = roundToCents(rate.commission_value);
       return feeCents > flat ? flat : feeCents;
     }
 

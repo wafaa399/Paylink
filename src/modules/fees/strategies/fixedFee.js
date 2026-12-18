@@ -18,6 +18,10 @@ function roundDivide(numerator, denominator) {
   return remainder * 2n >= denominator ? quotient + 1n : quotient;
 }
 
+function roundToCents(value) {
+  return roundDivide(toScaled(value, 4), 100n);
+}
+
 function clampFee(feeCents, config) {
   let result = feeCents;
 
@@ -41,7 +45,7 @@ function clampFee(feeCents, config) {
 const fixedFeeStrategy = {
   type: "FLAT",
   calculate(amountCents, config) {
-    return clampFee(parseCents(config.fee_value), config);
+    return clampFee(roundToCents(config.fee_value), config);
   },
 };
 
@@ -79,7 +83,7 @@ const tieredFeeStrategy = {
       throw new Error("No matching fee tier");
     }
 
-    return clampFee(parseCents(matched.fee_value), config);
+    return clampFee(roundToCents(matched.fee_value), config);
   },
 };
 
@@ -114,7 +118,7 @@ const promotionalFeeStrategy = {
     }
 
     if (config.promotion_type === "FLAT_DISCOUNT") {
-      const discount = parseCents(config.promotion_value);
+      const discount = roundToCents(config.promotion_value);
       const discounted = baseFee - discount;
 
       return clampFee(discounted < 0n ? 0n : discounted, config);
@@ -151,6 +155,7 @@ module.exports = {
   calculateFeeCents,
   clampFee,
   roundDivide,
+  roundToCents,
   toScaled,
   formatCents,
 };
