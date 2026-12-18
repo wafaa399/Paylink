@@ -6,11 +6,11 @@
 
 ## Context
 
-PayLink is split across three work streams that share one PostgreSQL database. Without clear ownership, modules read and write each other's tables directly, which breaks invariants (for example the ledger immutability trigger or the wallet row lock) and makes concurrency fixes unsafe. Person B's ADR 0002 already defines that modules talk through in-process interfaces and share the caller's open `pg` client when one operation must commit atomically across modules.
+PayLink is split across three work streams that share one PostgreSQL database. Without clear ownership, modules read and write each other's tables directly, which breaks invariants (for example the ledger immutability trigger or the wallet row lock) and makes concurrency fixes unsafe. [ADR 0002](0002-module-communication.md) proposes that modules talk through in-process interfaces and share the caller's open `pg` client when one operation must commit atomically across modules.
 
 ## Decision
 
-Each table has exactly one owning module. The owner is the only module allowed to write the table. Other modules read the owner's data through the owner's interface or read-only repository methods, never with ad-hoc writes.
+Each business table has one writer module. The shared audit log is the exception. Modules may append records for actions they perform. Other modules read the owner's data through the owner's interface or read-only repository methods, never with ad-hoc writes.
 
 ### Ownership map
 
@@ -20,30 +20,33 @@ Each table has exactly one owning module. The owner is the only module allowed t
 | `wallet` | Money Core (A) | Cached balances are updated only by the ledger repository under `SELECT ... FOR UPDATE`. |
 | `ledger_entry` | Money Core (A) | Append-only. Immutability trigger refuses UPDATE/DELETE/TRUNCATE. |
 | `top_up` | Money Core (A) | Card and agent-cash top-ups. Linked from `ledger_entry.top_up_id`. |
-| `biller` | Money Core (A) — Catalog | Written through admin catalog service only. |
+| `biller` | Money Core (A) — Catalog | Seeded by migration and managed through the admin catalog service. |
 | `biller_service` | Money Core (A) — Catalog | Includes `min_amount` / `max_amount`. |
 | `service_input_field` | Money Core (A) — Catalog | Ordered by `display_order`. |
 | `fee_config` | Money Core (A) — Fees | Includes `min_fee` / `max_fee` and promotion columns. |
 | `fee_tier` | Money Core (A) — Fees | Non-overlapping tiers per fee config. |
 | `commission_rate` | Money Core (A) — Fees | Non-overlapping per biller. |
 | `limit_config` | Money Core (A) — Fraud | Global per customer type/level, optional per-biller override. |
-| `audit_log` | Shared append-only | Written by the module performing the action; immutable via trigger. |
+| `money_core_seed` | Money Core (A) — Migrations | Records inserted rows on new installations. Rollback stops if the record table is absent, seed rows have changed or deletion would remove dependent data. |
+| `audit_log` | Shared append-only | Admin and ledger repositories insert events. The trigger rejects updates and deletes. |
 | `admin_user` | Admin / Support (C) | Admin login reads it; Money Core only adds `password_hash` for authentication. |
-| `payment`, `payment_event` | Payment (B) | Money Core reads payment rows for limits/velocity; never writes them. |
-| `refund_request` | Payment (B) | Money Core receives `refund_request_id` as a reference value. |
+| `payment`, `payment_event` | Payment (B) | Money Core reads payment rows for holds, fraud checks, audit attribution and history. |
+| `refund_request` | Payment (B) | Money Core stores the reference and reads the customer's refund status for history. |
 
 ### Cross-module contracts
 
-1. **Money movement (A -> B):** Person B calls the wallet interface (`src/modules/wallet/wallet.interface.js`) with `hold`, `release`, `debit`, `credit`, `refund`, `commission`. Every method accepts `{ client }` so the payment state change and the ledger entry commit in the same transaction (ADR 0002). The wallet module owns validation, sign mapping, idempotency and locking.
-2. **Ledger references (B -> A):** `ledger_entry.payment_id` and `ledger_entry.refund_request_id` are plain `BIGINT` values without foreign keys. This is deliberate: `RESTRICT` would block payment cleanup, and `SET NULL` would fire the ledger immutability trigger. The referencing module is responsible for passing valid ids.
-3. **Fees and commission (B -> A):** Person B calls `feeService.calculateForPayment({ billerId, amount, at, client })` or `feeService.quote(...)`. The service resolves active `fee_config`, promotion, tiers and commission in exact BigInt cents. Fee/commission amounts are returned as 2-decimal strings.
-4. **Limits and velocity (B -> A):** Person B calls `fraudService.checkPayment({ customerId, amount, billerId, at, client })`. It returns `{ allowed, reason, code }`. The fraud module reads `customer` (Money Core) and `payment` (Payment module) read-only, and updates only `customer.blocked_until`.
-5. **Catalog (B -> A):** Person B calls `catalogService.assertBillerAvailable(billerId)` and `catalogService.getService(serviceId)` to validate a biller or read its required input fields before calling the biller adapter. Adding a biller is a data change (admin API or SQL insert), not a code change (Hard Case #8).
+Payment Processing calls the following [Money Core interfaces](../person-a/wallet-interface.md) with the transaction's open PostgreSQL client.
+
+1. **Wallet.** Payment Processing calls `wallet.hold(client, request)` before sending the bill. A successful result from the biller leads to `wallet.capture(client, payment)` after the status changes to `COMPLETED`. A definitive failure leads to `wallet.release(client, payment)`. An uncertain result leaves the hold in place.
+2. **Ledger references.** Payment Processing supplies payment and refund IDs. These are plain `BIGINT` columns without foreign keys because deleting a parent must never rewrite an immutable ledger entry. Money Core owns the foreign key from `ledger_entry.top_up_id` to `top_up`.
+3. **Fees.** `fees.calculate(client, { billerId, billAmount, agentId })` returns the fee, commission and configuration IDs. Payment Processing persists the quote. Capture posts the bill and any fee separately and credits any agent commission in the same transaction.
+4. **Fraud.** After inserting one matching `INITIATED` payment, Payment Processing calls `fraud.check(client, { customerId, walletId, totalAmount })`. Fraud reads the bill amount before fees, locks the customer with `FOR NO KEY UPDATE` to serialize limit checks and excludes this payment from the prior attempt count. It can update `customer.blocked_until`.
+5. **Catalog.** Payment Processing checks biller availability through its read-only `findBiller` query. Catalog owns the service definitions and input fields. Adding a payable biller also requires fee configuration and an adapter registered in Biller Integration (Hard Case #8).
 6. **Admin actions (A/C):** Customer verification and block/unblock are performed by the accounts service after admin authentication; each change writes an `audit_log` row in the same transaction. Biller CRUD writes `biller`, `biller_service`, `service_input_field` and its audit row in the same transaction. `audit_log` rows are never edited or deleted.
 
 ## Consequences
 
 - Table ownership is enforceable in review: a PR that writes another module's table is rejected unless it goes through the owning module's interface.
 - Cross-module operations stay atomic by passing the open `pg` client; each module still owns validation and locks for its own tables.
-- Audit entries and ledger entries are append-only by database trigger, so history cannot be rewritten.
+- Both logs reject updates and deletes. The ledger also rejects truncation. Restrict database privileges to prevent truncation of the audit log.
 - SQL-level schema changes to an owned table must be coordinated with its owner.

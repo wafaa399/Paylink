@@ -5,6 +5,14 @@ const request = require("supertest");
 
 const pool = require("./helpers/test-db");
 const createApp = require("../src/app");
+const { BillerFactory } = require("../src/modules/billers");
+const createPaymentService = require("../src/modules/payments/payment.service");
+const createPaymentRepository = require("../src/modules/payments/payment.repository");
+const createWalletModule = require("../src/modules/wallet");
+const createFeeService = require("../src/modules/fees/fee.service");
+const createFeesRepository = require("../src/modules/fees/fees.repository");
+const createFraudService = require("../src/modules/fraud/fraud.service");
+const { createFraudRepository } = require("../src/modules/fraud/fraud.repository");
 const createCatalogRepository = require("../src/modules/billers/catalog.repository");
 const createCatalogService = require("../src/modules/billers/catalog.service");
 
@@ -69,7 +77,7 @@ it("catalog service detail returns the biller and ordered input fields", async (
   assert.equal(missing.body.message, "Service not found");
 });
 
-it("Hard Case #8: a biller inserted directly in the database appears in the catalog without code changes", async () => {
+it("Hard Case #8: a new catalog biller and AquaCo both accept payments", async (t) => {
   const suffix = randomUUID().slice(0, 8);
   const billerName = `DirectBiller-${suffix}`;
   const billerResult = await pool.query(
@@ -113,6 +121,58 @@ it("Hard Case #8: a biller inserted directly in the database appears in the cata
     biller.services[0].input_fields.map((field) => field.field_name),
     ["account_number", "area_code"],
   );
+
+  await pool.query(
+    `INSERT INTO fee_config (biller_id, fee_type, fee_value, is_active, effective_from)
+     VALUES ($1, 'FLAT', 1.50, true, NOW())`,
+    [billerId],
+  );
+  const { rows: [wallet] } = await pool.query(
+    `WITH customer_row AS (
+       INSERT INTO customer (full_name, customer_type)
+       VALUES ('Catalog Test', 'CUSTOMER') RETURNING customer_id
+     )
+     INSERT INTO wallet (customer_id) SELECT customer_id FROM customer_row
+     RETURNING wallet_id, customer_id`,
+  );
+  const pay = t.mock.fn(async () => ({ status: "SUCCESS" }));
+  const aquaFetch = t.mock.fn(async () => new Response("<Result>PAID</Result>"));
+  const billerFactory = new BillerFactory({
+    adapters: { [billerName.toUpperCase()]: { pay } },
+    aquaCoOptions: { baseUrl: "https://aqua.example", fetchImpl: aquaFetch },
+  });
+  const { money, ledgerService } = createWalletModule(pool);
+  const payments = createPaymentService({
+    repository: createPaymentRepository(pool),
+    wallet: money,
+    fees: createFeeService(createFeesRepository(pool)),
+    fraud: createFraudService(createFraudRepository(pool)),
+    billerFactory,
+    notifier: { notify: async () => {} },
+  });
+  const walletId = wallet.wallet_id;
+  await money.credit({ walletId, amount: "100.00", idempotencyKey: randomUUID() });
+  const aqua = response.body.data.find((item) => item.name === "AquaCo");
+
+  for (const [target, fee] of [[biller, "1.50"], [aqua, "2.50"]]) {
+    const { payment } = await payments.pay(randomUUID(), {
+      customerId: wallet.customer_id,
+      walletId,
+      billerId: target.biller_id,
+      accountRef: "123456",
+      amount: "20.00",
+    });
+    assert.equal(payment.status, "COMPLETED");
+    assert.equal(payment.fee_amount, fee);
+  }
+
+  assert.equal(pay.mock.callCount(), 1);
+  assert.equal(pay.mock.calls[0].arguments[0].accountReference, "123456");
+  assert.equal(aquaFetch.mock.callCount(), 1);
+  assert.deepEqual(await ledgerService.getBalances(walletId), {
+    available_balance: "56.00",
+    held_balance: "0.00",
+  });
 });
 
 it("disabled billers are hidden from the catalog and rejected as unavailable", async () => {

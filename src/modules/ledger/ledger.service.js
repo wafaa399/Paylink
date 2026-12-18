@@ -11,10 +11,19 @@ function createLedgerService(ledgerRepository) {
     "COMMISSION",
   ];
 
-  function validateWalletId(walletId) {
-    if (!Number.isInteger(Number(walletId)) || Number(walletId) <= 0) {
-      throw new Error("Invalid wallet ID");
+  function normalizeId(value, label) {
+    if (Number.isSafeInteger(value) && value > 0) {
+      return value;
     }
+
+    if (typeof value === "bigint" || (typeof value === "string" && /^\d{1,19}$/.test(value))) {
+      const id = BigInt(value);
+      if (id > 0n && id <= 9223372036854775807n) {
+        return id <= Number.MAX_SAFE_INTEGER ? Number(id) : id.toString();
+      }
+    }
+
+    throw new Error(`Invalid ${label}`);
   }
 
   function normalizePagination({ limit = 50, offset = 0 } = {}) {
@@ -52,11 +61,7 @@ function createLedgerService(ledgerRepository) {
       return null;
     }
 
-    if (!Number.isInteger(Number(value)) || Number(value) <= 0) {
-      throw new Error(`Invalid ${label}`);
-    }
-
-    return Number(value);
+    return normalizeId(value, label);
   }
 
   async function createEntry(
@@ -72,7 +77,7 @@ function createLedgerService(ledgerRepository) {
     },
     options = {},
   ) {
-    validateWalletId(walletId);
+    const normalizedWalletId = normalizeId(walletId, "wallet ID");
 
     if (
       typeof idempotencyKey !== "string" ||
@@ -154,7 +159,7 @@ function createLedgerService(ledgerRepository) {
 
     return ledgerRepository.createEntry(
       {
-        walletId: Number(walletId),
+        walletId: normalizedWalletId,
         idempotencyKey: idempotencyKey.trim(),
         entryType,
         availableDelta,
@@ -169,10 +174,10 @@ function createLedgerService(ledgerRepository) {
   }
 
   async function getBalances(walletId, options = {}) {
-    validateWalletId(walletId);
+    const normalizedWalletId = normalizeId(walletId, "wallet ID");
 
     const balances = await ledgerRepository.getBalances(
-      Number(walletId),
+      normalizedWalletId,
       options,
     );
 
@@ -183,10 +188,10 @@ function createLedgerService(ledgerRepository) {
   }
 
   async function listEntries(walletId, { limit, offset, client } = {}) {
-    validateWalletId(walletId);
+    const normalizedWalletId = normalizeId(walletId, "wallet ID");
     const pagination = normalizePagination({ limit, offset });
 
-    const entries = await ledgerRepository.listEntries(Number(walletId), {
+    const entries = await ledgerRepository.listEntries(normalizedWalletId, {
       ...pagination,
       client,
     });
