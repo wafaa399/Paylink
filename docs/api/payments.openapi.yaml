@@ -1,76 +1,2343 @@
 openapi: 3.0.3
-info: { title: PayLink Payments API, version: 1.0.0 }
+
+info:
+  title: PayLink API
+  version: 1.0.0
+  description: |
+    Bill-payment and wallet backend for Egypt.
+
+    Conventions taken from the code:
+    - Every money amount is a decimal string in EGP, at most two decimals (for example `"25.00"`).
+      Amounts are never floats. Internally the code converts to piasters as BigInt.
+    - Successful responses are wrapped as `{ "status": "success", "data": ... }`.
+      Error responses are `{ "status": "error", "message": "..." }`.
+    - Customer endpoints authenticate with a bearer JWT whose `sub` is the customer id.
+      Admin endpoints use a bearer JWT whose `sub` is the admin id and which carries a `role`
+      of `ADMIN` or `SUPPORT`.
+    - Several route groups have no authentication middleware in the code today; each operation
+      says plainly whether it is protected, and where the code is loose it is stated in the
+      operation description rather than tightened here.
+
+servers:
+  - url: http://localhost:3000
+    description: Local development (npm start) and docker compose
+
+tags:
+  - name: Health
+  - name: Auth
+  - name: AdminAuth
+  - name: Wallet
+  - name: TopUp
+  - name: Fees
+  - name: Fraud
+  - name: Catalog
+  - name: AdminAccounts
+  - name: AdminBillers
+  - name: Reconciliation
+  - name: Payments
+
+security: []
+
 paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Application and database health
+      description: Runs `SELECT 1` against PostgreSQL. Public, no authentication.
+      security: []
+      responses:
+        "200":
+          description: Application and database are up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+        "503":
+          description: The database query failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      operationId: registerCustomer
+      summary: Register a customer and open a wallet
+      description: |
+        Public. Validates the fields itself (there is no schema middleware): full name and email
+        must be non-empty strings, the email must match `^\S+@\S+\.\S+$`, the phone must match
+        `^\+?\d{8,15}$`, and the password must be at least 8 characters. A wallet is created in the
+        same transaction. The response includes a bearer token for the new customer.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Customer and wallet created.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/RegisterResult"
+        "400":
+          description: |
+            Validation failure. Messages the code returns: "Full name is required",
+            "Email is required", "Invalid email", "Phone is required", "Invalid phone",
+            "Password is required", "Password must be at least 8 characters".
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: '"Email or phone already in use".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      operationId: loginCustomer
+      summary: Log in a customer
+      description: Public. Looks the customer up by phone and verifies the password hash.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CustomerLoginRequest"
+      responses:
+        "200":
+          description: Logged in.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/CustomerLoginResult"
+        "400":
+          description: '"Phone and password are required".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: '"Invalid phone or password".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: '"Customer account is blocked".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/admin/auth/login:
+    post:
+      tags: [AdminAuth]
+      operationId: loginAdmin
+      summary: Log in an admin or support user
+      description: |
+        Public. Returns a token whose payload carries `sub` (admin id) and `role`. Only roles
+        `ADMIN` and `SUPPORT` may log in.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminLoginRequest"
+      responses:
+        "200":
+          description: Logged in.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AdminLoginResult"
+        "400":
+          description: '"Email and password are required".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: '"Invalid email or password".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: '"Admin access required".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/wallets:
+    post:
+      tags: [Wallet]
+      operationId: createWallet
+      summary: Create the wallet of the authenticated customer
+      description: |
+        Requires a customer bearer token. The body carries `customerId`, which must be the
+        authenticated customer's own id; a different id is rejected with 403 "Access denied".
+        A missing or malformed `customerId` is rejected with 400 "Invalid customer ID".
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customerId]
+              properties:
+                customerId:
+                  type: integer
+                  format: int64
+                  description: Must equal the customer id inside the bearer token.
+      responses:
+        "201":
+          description: Wallet created.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Wallet"
+        "400":
+          description: '"Invalid customer ID".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: |
+            '"Access denied" when the body id is not the token's customer, or
+            "Customer account is blocked".
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: '"Customer not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: '"Customer already has a wallet".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/wallets/{customerId}:
+    get:
+      tags: [Wallet]
+      operationId: getWallet
+      summary: Read a wallet with its ledger-backed balances
+      description: |
+        Requires a customer bearer token; the path id must be the token's own customer id.
+        The balance is read from the append-only ledger inside one snapshot and compared with the
+        cached wallet columns; a mismatch raises 500 "Wallet balance mismatch" rather than
+        returning a wrong number.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CustomerIdPath"
+      responses:
+        "200":
+          description: The wallet.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/WalletSummary"
+        "400":
+          description: '"Invalid customer ID".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: '"Access denied".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: '"Wallet not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: '"Wallet balance mismatch" or "Ledger service is not configured".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/wallets/{customerId}/transactions:
+    get:
+      tags: [Wallet]
+      operationId: getWalletTransactions
+      summary: List ledger entries for a wallet
+      description: |
+        Requires a customer bearer token; the path id must be the token's own customer id.
+        Returns ledger entries newest first. `limit` and `offset` are passed through to the ledger
+        service, which defaults to limit 50 and offset 0 and rejects non-numeric values with 400.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CustomerIdPath"
+        - name: limit
+          in: query
+          required: false
+          description: Page size. Default 50. Loose in the code (no maximum is enforced here).
+          schema:
+            type: integer
+            minimum: 1
+            example: 50
+        - name: offset
+          in: query
+          required: false
+          description: Rows to skip. Default 0.
+          schema:
+            type: integer
+            minimum: 0
+            example: 0
+      responses:
+        "200":
+          description: Ledger entries.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/LedgerEntry"
+        "400":
+          description: '"Invalid customer ID" or an invalid pagination value.'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: '"Access denied".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: '"Wallet not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: '"Ledger service is not configured".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/topups/card:
+    post:
+      tags: [TopUp]
+      operationId: topUpWithCard
+      summary: Top up the authenticated customer's wallet with a card
+      description: |
+        Requires a customer bearer token. The card is simulated: `cardNumber` must be 16 digits
+        (spaces are stripped); a number ending in `0000`, or `simulateDecline: true`, returns
+        400 "Card declined". `idempotencyKey` is required and is stored with the top-up; reusing it
+        with a different amount, method or customer returns 409 "Idempotency key already used",
+        while an identical retry returns the original top-up with 201.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardTopUpRequest"
+      responses:
+        "201":
+          description: Top-up recorded and the wallet credited.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TopUp"
+        "400":
+          description: |
+            Messages the code returns: "Invalid amount", "Amount must be greater than zero",
+            "Amount is too large", "Invalid idempotency key", "simulateDecline must be a boolean",
+            "Invalid card number", "Card declined", "Wallet not found", "Wallet is not active".
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: '"Customer account is blocked".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: '"Customer not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: '"Idempotency key already used".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/topups/agent-cash:
+    post:
+      tags: [TopUp]
+      operationId: topUpWithAgentCash
+      summary: Agent tops up a customer's wallet with cash
+      description: |
+        Requires a bearer token belonging to an agent (customer_type `AGENT`, status ACTIVE);
+        otherwise 403 "Agent account is not authorized". The body carries the customer who receives
+        the money. Idempotency behaves as for the card top-up.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentCashTopUpRequest"
+      responses:
+        "201":
+          description: Top-up recorded and the customer wallet credited.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/TopUp"
+        "400":
+          description: '"Invalid amount", "Invalid idempotency key", "Invalid customer ID", "Wallet not found", "Wallet is not active".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: '"Agent account is not authorized" or "Customer account is blocked".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: '"Customer not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: '"Idempotency key already used".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/fees/quote:
+    get:
+      tags: [Fees]
+      operationId: getFeeQuote
+      summary: Quote the fee, total and commission for a bill
+      description: |
+        Requires a customer bearer token. Both query parameters are required in practice: a
+        non-numeric or missing `billerId` fails with 400 "Invalid biller ID", and `amount` must
+        match `^\d+(\.\d{1,2})?$` and be greater than zero (400 "Invalid amount" /
+        "Amount must be greater than zero"). The quote applies the active fee configuration,
+        including any promotion, and rounds half up to cents.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: billerId
+          in: query
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: amount
+          in: query
+          required: true
+          description: Bill amount in EGP.
+          schema:
+            $ref: "#/components/schemas/Money"
+      responses:
+        "200":
+          description: The quote.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/FeeQuote"
+        "400":
+          description: '"Invalid biller ID", "Invalid amount", "Amount must be greater than zero", "Amount is too large".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: '"Biller not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: '"Biller is unavailable" (the biller exists but is not ACTIVE).'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: '"No active fee configuration found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/fraud/check:
+    post:
+      tags: [Fraud]
+      operationId: checkFraud
+      summary: Run the fraud checks for a prospective payment
+      description: |
+        Requires a customer bearer token; the customer is taken from the token, not the body.
+        Runs the chain blocked account → daily limits → velocity. A rejection is returned as 200
+        with `allowed: false` and a `code`; it is not an HTTP error.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount, billerId]
+              properties:
+                amount:
+                  $ref: "#/components/schemas/Money"
+                billerId:
+                  type: integer
+                  format: int64
+                  description: Optional in the handler (defaults to null), but the daily-limit rule is keyed by biller when it is given.
+      responses:
+        "200":
+          description: The decision.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/FraudDecision"
+        "400":
+          description: |
+            Messages the code returns: "Invalid customer ID", "Invalid amount",
+            "Amount must be greater than zero", "Invalid biller ID", "Invalid timestamp".
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: '"Customer not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/catalog/billers:
+    get:
+      tags: [Catalog]
+      operationId: listBillers
+      summary: List active billers with their services and input fields
+      description: |
+        Public in the code: the route is mounted without any authentication middleware. Only
+        ACTIVE billers and ACTIVE services are returned. Any repository failure becomes a 500.
+      security: []
+      responses:
+        "200":
+          description: Active billers.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Biller"
+        "500":
+          description: Repository failure; the message is passed through.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/catalog/billers/{billerId}:
+    get:
+      tags: [Catalog]
+      operationId: getBiller
+      summary: Read one active biller with its services
+      description: Public in the code (no authentication middleware).
+      security: []
+      parameters:
+        - name: billerId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: The biller.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Biller"
+        "400":
+          description: '"Invalid biller ID".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: '"Biller not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/catalog/services/{serviceId}:
+    get:
+      tags: [Catalog]
+      operationId: getBillerService
+      summary: Read one active service with its biller and ordered input fields
+      description: Public in the code (no authentication middleware).
+      security: []
+      parameters:
+        - name: serviceId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: The service, with its biller.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/BillerServiceDetail"
+        "400":
+          description: '"Invalid service ID".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: '"Service not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/admin/customers/{customerId}/verify:
+    post:
+      tags: [AdminAccounts]
+      operationId: verifyCustomer
+      summary: Upgrade a customer to VERIFIED
+      description: |
+        Requires an admin bearer token with role ADMIN or SUPPORT. `reason` is mandatory and is
+        written to the audit log. Verifying an already VERIFIED customer returns 409
+        "Customer is already verified".
+      security:
+        - adminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CustomerIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminReasonRequest"
+      responses:
+        "200":
+          description: The updated customer.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Customer"
+        "400":
+          description: '"Invalid customer ID" or "Reason is required".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: '"Customer not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: '"Customer is already verified".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/admin/customers/{customerId}/block:
+    post:
+      tags: [AdminAccounts]
+      operationId: blockCustomer
+      summary: Block a customer account
+      description: Requires an admin bearer token (ADMIN or SUPPORT) and a mandatory `reason`.
+      security:
+        - adminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CustomerIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminReasonRequest"
+      responses:
+        "200":
+          description: The updated customer.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Customer"
+        "400":
+          description: '"Invalid customer ID" or "Reason is required".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: '"Customer not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: '"Customer is already blocked".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/admin/customers/{customerId}/unblock:
+    post:
+      tags: [AdminAccounts]
+      operationId: unblockCustomer
+      summary: Unblock a customer account
+      description: Requires an admin bearer token (ADMIN or SUPPORT) and a mandatory `reason`.
+      security:
+        - adminBearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CustomerIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminReasonRequest"
+      responses:
+        "200":
+          description: The updated customer.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Customer"
+        "400":
+          description: '"Invalid customer ID" or "Reason is required".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: '"Customer not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: '"Customer is not blocked".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/admin/billers:
+    post:
+      tags: [AdminBillers]
+      operationId: createBiller
+      summary: Create a biller, optionally with its services and input fields
+      description: |
+        Requires an admin bearer token with role ADMIN (SUPPORT is rejected with 403).
+        `category` must be one of ELECTRICITY, WATER, MOBILE, INTERNET; `status` defaults to
+        ACTIVE. `services` may be omitted or empty. Amounts on services are decimal strings.
+        A duplicate name returns 409 "Biller name already exists".
+      security:
+        - adminBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateBillerRequest"
+      responses:
+        "201":
+          description: The created biller.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Biller"
+        "400":
+          description: |
+            Messages the code returns: "Biller name is required", "Invalid biller category",
+            "Invalid biller status", "Services must be an array", "Service name is required",
+            "Service code is required", "Invalid minimum amount", "Invalid maximum amount",
+            "Maximum amount must be greater than minimum amount", "Invalid field data type",
+            "Invalid display order", "Field name is required", "Field label is required".
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "409":
+          description: '"Biller name already exists" or "Service code already exists for this biller".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/admin/billers/{billerId}:
+    patch:
+      tags: [AdminBillers]
+      operationId: updateBiller
+      summary: Update a biller's name, category or status
+      description: |
+        Requires an admin bearer token with role ADMIN. Every field in the body is optional in the
+        code; only the ones present are validated. Renaming onto an existing name returns 409.
+      security:
+        - adminBearerAuth: []
+      parameters:
+        - name: billerId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateBillerRequest"
+      responses:
+        "200":
+          description: The updated biller.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/Biller"
+        "400":
+          description: '"Invalid biller ID", "Biller name is required", "Invalid biller category", "Invalid biller status".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: '"Biller not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: '"Biller name already exists".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/admin/billers/{billerId}/services:
+    post:
+      tags: [AdminBillers]
+      operationId: createBillerService
+      summary: Add a service to a biller
+      description: |
+        Requires an admin bearer token with role ADMIN. `serviceName` and `serviceCode` are
+        mandatory; `status` defaults to ACTIVE; `minAmount` and `maxAmount` are optional decimal
+        strings, and max must not be below min when both are given. `inputFields` is optional.
+      security:
+        - adminBearerAuth: []
+      parameters:
+        - name: billerId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServiceRequest"
+      responses:
+        "201":
+          description: The created service.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/BillerService"
+        "400":
+          description: Validation messages as for biller creation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: '"Biller not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: '"Service code already exists for this biller".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/admin/services/{serviceId}:
+    patch:
+      tags: [AdminBillers]
+      operationId: updateBillerService
+      summary: Update a service
+      description: |
+        Requires an admin bearer token with role ADMIN. Fields present in the body are validated;
+        the rest are left unchanged.
+      security:
+        - adminBearerAuth: []
+      parameters:
+        - name: serviceId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateServiceRequest"
+      responses:
+        "200":
+          description: The updated service.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/BillerService"
+        "400":
+          description: Validation messages as for service creation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: '"Service not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: '"Service code already exists for this biller".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/admin/services/{serviceId}/fields:
+    post:
+      tags: [AdminBillers]
+      operationId: addServiceInputField
+      summary: Add an input field to a service
+      description: |
+        Requires an admin bearer token with role ADMIN. `fieldName` and `fieldLabel` are mandatory;
+        `dataType` defaults to TEXT and must be one of TEXT, NUMBER, EMAIL, PHONE;
+        `isRequired` defaults to true; `displayOrder` defaults to 1 and must be a positive integer.
+      security:
+        - adminBearerAuth: []
+      parameters:
+        - name: serviceId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateInputFieldRequest"
+      responses:
+        "201":
+          description: The created field.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/InputField"
+        "400":
+          description: '"Field name is required", "Field label is required", "Invalid field data type", "Invalid display order", "Invalid service ID".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/AdminUnauthorized"
+        "403":
+          $ref: "#/components/responses/AdminForbidden"
+        "404":
+          description: '"Service not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: '"Input field already exists for this service".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/reconciliation/settlements:
+    post:
+      tags: [Reconciliation]
+      operationId: reconcileSettlementFile
+      summary: Reconcile a biller settlement file and store the report
+      description: |
+        No authentication middleware is mounted on this route today (the admin guard is listed as
+        an integration handover in the README). Parses a CSV or JSON settlement file supplied in the
+        body, matches it against stored payments and stores the report with one item per result.
+        Reconciliation is report-only: it never changes a payment or a ledger entry.
+        `format` is optional and otherwise inferred from the file extension.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReconcileSettlementRequest"
+      responses:
+        "201":
+          description: The stored settlement file, report and items.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ReconciliationResult"
+        "400":
+          description: |
+            Messages the code returns: "Invalid biller ID", "Settlement file name is required",
+            "Invalid settlement date", "Unsupported settlement file format", and parse errors
+            from the CSV/JSON reader.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: '"Biller not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/reconciliation/reports/{reportId}:
+    get:
+      tags: [Reconciliation]
+      operationId: getReconciliationReport
+      summary: Read a stored reconciliation report with its items
+      description: No authentication middleware is mounted on this route today.
+      security: []
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: The report and its items.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/ReconciliationReport"
+        "400":
+          description: '"Invalid report ID".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: '"Reconciliation report not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/payments/inquiry:
     post:
-      summary: Bill inquiry with fee and total
+      tags: [Payments]
+      operationId: inquireBill
+      summary: Ask the biller for the bill amount and quote the fee
+      description: |
+        No authentication middleware is mounted on the payment routes today. Calls the biller's
+        adapter for the account reference and, when the biller returns an amount, adds the fee and
+        the total from the fee service. A biller that answers with an unknown account returns
+        `amount: null` in the normal 200 response.
+        These routes exist only when the application is started with a payment service configured
+        (see `src/server.js`); otherwise the path is not mounted and answers 404.
+      security: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [billerId, accountRef]
-              properties:
-                billerId: { type: integer }
-                accountRef: { type: string }
+              $ref: "#/components/schemas/InquiryRequest"
       responses:
-        "200": { description: Bill details }
-        "400": { description: Invalid input }
-        "404": { description: Biller not found or inactive }
-        "502": { description: Biller error }
+        "200":
+          description: The bill as returned by the biller, plus fee and total when an amount is known.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/InquiryResult"
+        "400":
+          description: '"billerId and accountRef are required".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: '"Biller not found or inactive".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Unexpected failure; the body says "Internal server error".
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: The biller returned an error or an unusable answer (BillerError).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/payments:
     post:
-      summary: Pay a bill
+      tags: [Payments]
+      operationId: createPayment
+      summary: Pay a bill from a wallet
+      description: |
+        No authentication middleware is mounted on the payment routes today. In one transaction it
+        validates the input, checks the idempotency key, resolves the active biller, verifies the
+        wallet belongs to the customer, calculates the fee and total, inserts the payment, runs the
+        fraud chain, holds the total and moves the payment to SENT_TO_BILLER; the biller call
+        follows. `Idempotency-Key` is required (400 "Idempotency key is required" without it).
+        Status codes: 201 for a settled or failed result, 202 when the payment is still
+        SENT_TO_BILLER or UNKNOWN, and 200 when the same idempotency key replays an earlier
+        request. States come from the payment state machine: INITIATED, FUNDS_HELD,
+        SENT_TO_BILLER, UNKNOWN, FAILED, COMPLETED, REJECTED, REFUNDED.
+      security: []
       parameters:
-        - { in: header, name: Idempotency-Key, required: true, schema: { type: string, maxLength: 100 } }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Unique key for this payment attempt. Replays must send the same body.
+          schema:
+            type: string
+            maxLength: 100
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [customerId, walletId, billerId, accountRef, amount]
-              properties:
-                customerId: { type: integer }
-                walletId: { type: integer }
-                billerId: { type: integer }
-                agentId: { type: integer }
-                accountRef: { type: string }
-                amount: { type: string, example: "350.00" }
+              $ref: "#/components/schemas/CreatePaymentRequest"
       responses:
-        "200": { description: Repeated request, first result returned }
-        "201": { description: Payment finished (completed, rejected or refunded) }
-        "202": { description: Being processed }
-        "400": { description: Invalid input }
-        "404": { description: Biller or wallet not found }
-        "409": { description: Idempotency key reused with a different request }
+        "200":
+          description: Duplicate request; the original payment is returned.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/PaymentSummary"
+        "201":
+          description: Payment created and resolved.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/PaymentSummary"
+        "202":
+          description: Payment accepted but not resolved yet (SENT_TO_BILLER or UNKNOWN).
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/PaymentSummary"
+        "400":
+          description: |
+            Messages the code returns: "Idempotency key is required",
+            "customerId, walletId and billerId must be positive integers",
+            "accountRef is required",
+            "amount must be a positive number with at most 2 decimals".
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: '"Biller not found or inactive" or "Wallet not found for this customer".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: "Idempotency key was already used with a different request."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Unexpected failure; the body says "Internal server error".
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: The biller returned an error (BillerError).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/payments/{reference}:
     get:
-      summary: Payment with full history
+      tags: [Payments]
+      operationId: getPayment
+      summary: Read a payment by its reference
+      description: No authentication middleware is mounted on the payment routes today.
+      security: []
       parameters:
-        - { in: path, name: reference, required: true, schema: { type: string } }
+        - name: reference
+          in: path
+          required: true
+          description: The payment reference, for example PL-<uuid without dashes>.
+          schema:
+            type: string
+            example: PL-4f9c2f1a8b7e4d3c9a1b2c3d4e5f6a7b
       responses:
-        "200": { description: Payment }
-        "404": { description: Not found }
+        "200":
+          description: The payment.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/PaymentSummary"
+        "404":
+          description: '"Payment not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Unexpected failure; the body says "Internal server error".
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/callbacks/topupnet:
     post:
-      summary: TopUpNet result callback
+      tags: [Payments]
+      operationId: topUpNetCallback
+      summary: Receive a TopUpNet payment callback
+      description: |
+        Public callback endpoint. When `TOPUPNET_CALLBACK_SECRET` is configured, the
+        `X-Callback-Secret` header must match it (401 "Invalid callback secret"). The body must
+        carry a payment reference and a status of SUCCESS or FAILED (400 "Invalid callback body").
+        A repeated callback for an already resolved payment is harmless.
+      security: []
       parameters:
-        - { in: header, name: X-Callback-Secret, required: false, schema: { type: string } }
+        - name: X-Callback-Secret
+          in: header
+          required: false
+          description: Required when the server has TOPUPNET_CALLBACK_SECRET set.
+          schema:
+            type: string
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [paymentReference, status]
-              properties:
-                paymentReference: { type: string }
-                status: { type: string, enum: [success, failed] }
-                message: { type: string }
+              $ref: "#/components/schemas/TopUpNetCallbackRequest"
       responses:
-        "200": { description: Recorded, duplicates ignored }
-        "400": { description: Invalid body }
-        "401": { description: Wrong secret }
-        "404": { description: Payment not found }
+        "200":
+          description: Callback applied.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          reference:
+                            type: string
+                          status:
+                            $ref: "#/components/schemas/PaymentState"
+        "400":
+          description: '"Invalid callback body".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: '"Invalid callback secret".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: '"Payment not found".'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Customer token. The JWT payload's `sub` is the customer id. Send it as
+        `Authorization: Bearer <token>`. Missing header gives 401 "Authentication required";
+        an invalid or expired token gives 401 "Invalid or expired token".
+    adminBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Admin token from /api/admin/auth/login. The JWT payload carries `sub` (admin id) and
+        `role` (ADMIN or SUPPORT). Missing header gives 401 "Authentication required"; a wrong
+        role gives 403 "Admin access required".
+
+  parameters:
+    CustomerIdPath:
+      name: customerId
+      in: path
+      required: true
+      description: Customer id. Must be the customer inside the bearer token.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+
+  responses:
+    Unauthorized:
+      description: Missing, invalid or expired customer token.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    AdminUnauthorized:
+      description: Missing, invalid or expired admin token.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    AdminForbidden:
+      description: The token's role is not allowed on this route.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    Money:
+      type: string
+      description: Amount in EGP as a decimal string with at most two decimals. Never a float.
+      pattern: '^\d+(\.\d{1,2})?$'
+      example: "25.00"
+
+    SuccessEnvelope:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [success]
+
+    ErrorResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+          enum: [error]
+        message:
+          type: string
+          example: Invalid customer ID
+
+    HealthStatus:
+      type: object
+      required: [status, application, database]
+      properties:
+        status:
+          type: string
+          enum: [OK, ERROR]
+        application:
+          type: string
+          example: PayLink
+        database:
+          type: string
+          enum: [Connected, Disconnected]
+
+    Customer:
+      type: object
+      description: Customer row as returned by the API, with the password hash removed.
+      properties:
+        customer_id:
+          type: integer
+          format: int64
+        full_name:
+          type: string
+        email:
+          type: string
+          format: email
+          nullable: true
+        phone:
+          type: string
+          nullable: true
+        customer_type:
+          type: string
+          enum: [CUSTOMER, AGENT]
+        verification_level:
+          type: string
+          enum: [BASIC, VERIFIED]
+        account_status:
+          type: string
+          enum: [ACTIVE, BLOCKED]
+        blocked_until:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    Wallet:
+      type: object
+      properties:
+        wallet_id:
+          type: integer
+          format: int64
+        customer_id:
+          type: integer
+          format: int64
+        currency:
+          type: string
+          example: EGP
+        status:
+          type: string
+          enum: [ACTIVE, FROZEN, CLOSED]
+        created_at:
+          type: string
+          format: date-time
+
+    WalletSummary:
+      allOf:
+        - $ref: "#/components/schemas/Wallet"
+        - type: object
+          description: |
+            The cached balance columns are removed from this response; the two balances below come
+            from the append-only ledger.
+          properties:
+            available_balance:
+              $ref: "#/components/schemas/Money"
+            held_balance:
+              $ref: "#/components/schemas/Money"
+
+    LedgerEntry:
+      type: object
+      description: One immutable ledger row, plus the signed amount and status the service adds.
+      properties:
+        ledger_entry_id:
+          type: integer
+          format: int64
+        wallet_id:
+          type: integer
+          format: int64
+        entry_type:
+          type: string
+          enum: [HOLD, RELEASE, DEBIT, FEE_INCOME, REFUND, CREDIT, COMMISSION]
+        available_delta:
+          $ref: "#/components/schemas/Money"
+        held_delta:
+          $ref: "#/components/schemas/Money"
+        amount:
+          allOf:
+            - $ref: "#/components/schemas/Money"
+            - description: Unsigned amount of the entry, formatted by the ledger service.
+        status:
+          type: string
+          description: The ledger row's status; the service substitutes "UNKNOWN" when the column is null.
+          example: POSTED
+        description:
+          type: string
+          nullable: true
+        payment_id:
+          type: integer
+          format: int64
+          nullable: true
+        refund_request_id:
+          type: integer
+          format: int64
+          nullable: true
+        top_up_id:
+          type: integer
+          format: int64
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+
+    RegisterRequest:
+      type: object
+      required: [fullName, email, phone, password]
+      properties:
+        fullName:
+          type: string
+          maxLength: 150
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        phone:
+          type: string
+          description: 8 to 15 digits, optionally starting with +.
+          example: "+201128711700"
+        password:
+          type: string
+          format: password
+          minLength: 8
+
+    RegisterResult:
+      type: object
+      properties:
+        customer:
+          $ref: "#/components/schemas/Customer"
+        wallet:
+          $ref: "#/components/schemas/Wallet"
+        token:
+          type: string
+          description: Bearer token for the new customer.
+
+    CustomerLoginRequest:
+      type: object
+      required: [phone, password]
+      properties:
+        phone:
+          type: string
+        password:
+          type: string
+          format: password
+
+    CustomerLoginResult:
+      type: object
+      properties:
+        customer:
+          $ref: "#/components/schemas/Customer"
+        token:
+          type: string
+
+    AdminLoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+
+    Admin:
+      type: object
+      properties:
+        admin_id:
+          type: integer
+          format: int64
+        full_name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [ADMIN, SUPPORT]
+
+    AdminLoginResult:
+      type: object
+      properties:
+        admin:
+          $ref: "#/components/schemas/Admin"
+        token:
+          type: string
+
+    AdminReasonRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          description: Mandatory; written to the audit log.
+
+    CardTopUpRequest:
+      type: object
+      required: [amount, cardNumber, idempotencyKey]
+      properties:
+        amount:
+          $ref: "#/components/schemas/Money"
+        cardNumber:
+          type: string
+          description: 16 digits; spaces are ignored. A number ending in 0000 is declined.
+          example: "4111111111111111"
+        simulateDecline:
+          type: boolean
+          description: Optional test hook. When true the top-up is rejected with 400 "Card declined".
+        idempotencyKey:
+          type: string
+          description: Required. At most 144 characters.
+          maxLength: 144
+
+    AgentCashTopUpRequest:
+      type: object
+      required: [customerId, amount, idempotencyKey]
+      properties:
+        customerId:
+          type: integer
+          format: int64
+          description: The customer whose wallet is credited.
+        amount:
+          $ref: "#/components/schemas/Money"
+        idempotencyKey:
+          type: string
+          maxLength: 144
+
+    TopUp:
+      type: object
+      properties:
+        top_up_id:
+          type: integer
+          format: int64
+        customer_id:
+          type: integer
+          format: int64
+        wallet_id:
+          type: integer
+          format: int64
+        agent_id:
+          type: integer
+          format: int64
+          nullable: true
+        amount:
+          $ref: "#/components/schemas/Money"
+        method:
+          type: string
+          enum: [CARD, AGENT_CASH]
+        status:
+          type: string
+          enum: [COMPLETED, DECLINED]
+        idempotency_key:
+          type: string
+        ledger_entry_id:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+
+    FeeQuote:
+      type: object
+      properties:
+        biller_id:
+          type: integer
+          format: int64
+        amount:
+          $ref: "#/components/schemas/Money"
+        fee:
+          $ref: "#/components/schemas/Money"
+        base_fee:
+          $ref: "#/components/schemas/Money"
+        total:
+          $ref: "#/components/schemas/Money"
+        fee_config_id:
+          type: integer
+          format: int64
+        fee_type:
+          type: string
+          enum: [FLAT, TIERED, PERCENT, PROMOTIONAL]
+        promotion_applied:
+          type: boolean
+        commission:
+          $ref: "#/components/schemas/Money"
+
+    FraudDecision:
+      type: object
+      properties:
+        allowed:
+          type: boolean
+        reason:
+          type: string
+          description: Present when allowed is false.
+          example: Minimum payment amount is 5.00 EGP
+        code:
+          type: string
+          description: Present when allowed is false.
+          enum: [ACCOUNT_BLOCKED, ACCOUNT_TEMPORARILY_BLOCKED, MINIMUM_AMOUNT, SINGLE_PAYMENT_LIMIT, DAILY_LIMIT, VELOCITY_BLOCKED]
+        blocked_until:
+          type: string
+          format: date-time
+          description: Present when the account is temporarily blocked.
+
+    InputField:
+      type: object
+      properties:
+        field_id:
+          type: integer
+          format: int64
+        service_id:
+          type: integer
+          format: int64
+        field_name:
+          type: string
+        field_label:
+          type: string
+        data_type:
+          type: string
+          enum: [TEXT, NUMBER, EMAIL, PHONE]
+        is_required:
+          type: boolean
+        validation_rule:
+          type: string
+          nullable: true
+        display_order:
+          type: integer
+
+    BillerService:
+      type: object
+      properties:
+        service_id:
+          type: integer
+          format: int64
+        biller_id:
+          type: integer
+          format: int64
+        service_name:
+          type: string
+        service_code:
+          type: string
+        description:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+        min_amount:
+          allOf:
+            - $ref: "#/components/schemas/Money"
+            - nullable: true
+        max_amount:
+          allOf:
+            - $ref: "#/components/schemas/Money"
+            - nullable: true
+        input_fields:
+          type: array
+          items:
+            $ref: "#/components/schemas/InputField"
+
+    Biller:
+      type: object
+      properties:
+        biller_id:
+          type: integer
+          format: int64
+        name:
+          type: string
+          example: ElectroCo
+        category:
+          type: string
+          enum: [ELECTRICITY, WATER, MOBILE, INTERNET]
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+        services:
+          type: array
+          items:
+            $ref: "#/components/schemas/BillerService"
+
+    BillerServiceDetail:
+      allOf:
+        - $ref: "#/components/schemas/BillerService"
+        - type: object
+          properties:
+            biller:
+              type: object
+              properties:
+                biller_id:
+                  type: integer
+                  format: int64
+                name:
+                  type: string
+                category:
+                  type: string
+                  enum: [ELECTRICITY, WATER, MOBILE, INTERNET]
+
+    CreateBillerRequest:
+      type: object
+      required: [name, category]
+      properties:
+        name:
+          type: string
+          maxLength: 150
+        category:
+          type: string
+          enum: [ELECTRICITY, WATER, MOBILE, INTERNET]
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+          default: ACTIVE
+        reason:
+          type: string
+          description: Optional in the code; recorded with the audit log entry.
+        services:
+          type: array
+          description: Optional; when present each entry is validated like a service creation.
+          items:
+            $ref: "#/components/schemas/CreateServiceRequest"
+
+    UpdateBillerRequest:
+      type: object
+      description: Every field is optional; only the ones sent are validated and applied.
+      properties:
+        name:
+          type: string
+        category:
+          type: string
+          enum: [ELECTRICITY, WATER, MOBILE, INTERNET]
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+        reason:
+          type: string
+
+    CreateServiceRequest:
+      type: object
+      required: [serviceName, serviceCode]
+      properties:
+        serviceName:
+          type: string
+        serviceCode:
+          type: string
+        description:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+          default: ACTIVE
+        minAmount:
+          allOf:
+            - $ref: "#/components/schemas/Money"
+            - nullable: true
+        maxAmount:
+          allOf:
+            - $ref: "#/components/schemas/Money"
+            - nullable: true
+        reason:
+          type: string
+        inputFields:
+          type: array
+          items:
+            $ref: "#/components/schemas/CreateInputFieldRequest"
+
+    UpdateServiceRequest:
+      type: object
+      description: Every field is optional; only the ones sent are validated and applied.
+      properties:
+        serviceName:
+          type: string
+        serviceCode:
+          type: string
+        description:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+        minAmount:
+          allOf:
+            - $ref: "#/components/schemas/Money"
+            - nullable: true
+        maxAmount:
+          allOf:
+            - $ref: "#/components/schemas/Money"
+            - nullable: true
+        reason:
+          type: string
+
+    CreateInputFieldRequest:
+      type: object
+      required: [fieldName, fieldLabel]
+      properties:
+        fieldName:
+          type: string
+        fieldLabel:
+          type: string
+        dataType:
+          type: string
+          enum: [TEXT, NUMBER, EMAIL, PHONE]
+          default: TEXT
+        isRequired:
+          type: boolean
+          default: true
+        validationRule:
+          type: string
+          nullable: true
+        displayOrder:
+          type: integer
+          minimum: 1
+          default: 1
+        reason:
+          type: string
+
+    ReconcileSettlementRequest:
+      type: object
+      required: [billerId, fileName, settlementDate, content]
+      properties:
+        billerId:
+          type: integer
+          format: int64
+        fileName:
+          type: string
+          description: Used to infer the format when `format` is absent (for example `electroco-2026-12-16.csv`).
+        settlementDate:
+          type: string
+          format: date
+          example: "2026-12-16"
+        content:
+          type: string
+          description: >-
+            The settlement file itself, as text. CSV with a header row, or JSON: either an
+            array of records or an object with a `records` array.
+        format:
+          type: string
+          enum: [csv, json]
+          description: Optional; inferred from the file name when omitted.
+
+    SettlementFile:
+      type: object
+      properties:
+        settlement_file_id:
+          type: integer
+          format: int64
+        biller_id:
+          type: integer
+          format: int64
+        file_name:
+          type: string
+        settlement_date:
+          type: string
+          format: date
+        status:
+          type: string
+          example: PROCESSED
+        created_at:
+          type: string
+          format: date-time
+
+    ReconciliationItem:
+      type: object
+      properties:
+        reconciliation_item_id:
+          type: integer
+          format: int64
+        report_id:
+          type: integer
+          format: int64
+        payment_reference:
+          type: string
+          nullable: true
+        biller_txn_ref:
+          type: string
+          nullable: true
+        result:
+          type: string
+          enum: [MATCHED, AMOUNT_MISMATCH, MISSING_IN_SETTLEMENT, MISSING_IN_SYSTEM, DUPLICATE_IN_SETTLEMENT, UNMATCHED]
+        amount:
+          allOf:
+            - $ref: "#/components/schemas/Money"
+            - nullable: true
+
+    ReconciliationReport:
+      type: object
+      properties:
+        report_id:
+          type: integer
+          format: int64
+        settlement_file_id:
+          type: integer
+          format: int64
+        biller_id:
+          type: integer
+          format: int64
+        settlement_date:
+          type: string
+          format: date
+        status:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReconciliationItem"
+
+    ReconciliationResult:
+      type: object
+      properties:
+        settlementFile:
+          $ref: "#/components/schemas/SettlementFile"
+        report:
+          $ref: "#/components/schemas/ReconciliationReport"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReconciliationItem"
+
+    InquiryRequest:
+      type: object
+      required: [billerId, accountRef]
+      properties:
+        billerId:
+          type: integer
+          format: int64
+        accountRef:
+          type: string
+          description: The customer's account or meter number at the biller. Max 100 characters.
+
+    InquiryResult:
+      type: object
+      description: |
+        Shape returned by the biller adapter, extended with fee and total when the biller knows the
+        amount. The adapter name and extra fields depend on the biller; when the account is unknown
+        the biller returns `amount: null` and no fee or total is added.
+      properties:
+        biller:
+          type: string
+          example: ELECTROCO
+        accountReference:
+          type: string
+        amount:
+          allOf:
+            - $ref: "#/components/schemas/Money"
+            - nullable: true
+        currency:
+          type: string
+          example: EGP
+        billReference:
+          type: string
+          nullable: true
+        fee:
+          $ref: "#/components/schemas/Money"
+        total:
+          $ref: "#/components/schemas/Money"
+
+    CreatePaymentRequest:
+      type: object
+      required: [customerId, walletId, billerId, accountRef, amount]
+      properties:
+        customerId:
+          type: integer
+          format: int64
+        walletId:
+          type: integer
+          format: int64
+        billerId:
+          type: integer
+          format: int64
+        accountRef:
+          type: string
+          description: Required, max 100 characters.
+        amount:
+          $ref: "#/components/schemas/Money"
+        agentId:
+          type: integer
+          format: int64
+          description: Optional; set when an agent performs the payment for the customer.
+
+    PaymentState:
+      type: string
+      description: |
+        Payment states exactly as defined in the payment state machine, with the transitions it
+        allows: INITIATED -> FUNDS_HELD or REJECTED; FUNDS_HELD -> SENT_TO_BILLER;
+        SENT_TO_BILLER -> COMPLETED, FAILED or UNKNOWN; UNKNOWN -> COMPLETED or FAILED;
+        FAILED -> REFUNDED. COMPLETED, REJECTED and REFUNDED are terminal.
+      enum:
+        - INITIATED
+        - FUNDS_HELD
+        - SENT_TO_BILLER
+        - UNKNOWN
+        - FAILED
+        - COMPLETED
+        - REJECTED
+        - REFUNDED
+
+    PaymentSummary:
+      type: object
+      properties:
+        reference:
+          type: string
+          example: PL-4f9c2f1a8b7e4d3c9a1b2c3d4e5f6a7b
+        status:
+          $ref: "#/components/schemas/PaymentState"
+        billAmount:
+          $ref: "#/components/schemas/Money"
+        fee:
+          $ref: "#/components/schemas/Money"
+        total:
+          $ref: "#/components/schemas/Money"
+        failureReason:
+          type: string
+          nullable: true
+        message:
+          type: string
+          description: Only present while the payment is SENT_TO_BILLER or UNKNOWN.
+          example: Your payment is being processed
+        history:
+          type: array
+          description: |
+            The payment's event history as stored by the repository. The controller passes it
+            through without reshaping, so its exact keys follow the payment_event rows.
+          items:
+            type: object
+
+    TopUpNetCallbackRequest:
+      type: object
+      required: [paymentReference, status]
+      properties:
+        paymentReference:
+          type: string
+        status:
+          type: string
+          enum: [SUCCESS, FAILED]
+        message:
+          type: string
+          description: Optional reason recorded with the result.

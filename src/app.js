@@ -9,6 +9,7 @@ const createBillerAdminRoutes = require("./modules/billers/billerAdmin.routes");
 const createAdminAuthRoutes = require("./modules/admin/admin.routes");
 const createAccountsRoutes = require("./modules/accounts/accounts.routes");
 const createPaymentRoutes = require("./modules/payments/payment.routes");
+const createReconciliationRoutes = require("./modules/reconciliation/reconciliation.routes");
 
 function createApp(pool, { paymentService, callbackSecret } = {}) {
   const app = express();
@@ -24,6 +25,7 @@ function createApp(pool, { paymentService, callbackSecret } = {}) {
   app.use("/api/admin", createBillerAdminRoutes(pool));
   app.use("/api/topups", createTopupRoutes(pool));
   app.use("/api/wallets", createWalletRoutes(pool));
+  app.use("/api/reconciliation", createReconciliationRoutes(pool));
 
   if (paymentService) {
     app.use("/api", createPaymentRoutes(paymentService, { callbackSecret }));

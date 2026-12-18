@@ -1,4 +1,56 @@
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: paylink-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-paylink}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-paylink}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    container_name: paylink-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-paylink}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-paylink}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  migrate:
+    build: .
+    container_name: paylink-migrate
+    command: ["npm", "run", "migrate", "--", "up"]
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-paylink}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DATABASE_URL: postgres://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-paylink}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
   app:
     build: .
     container_name: paylink-app
@@ -8,38 +60,120 @@ services:
       PORT: 3000
       DB_HOST: db
       DB_PORT: 5432
-      DB_NAME: ${DB_NAME}
-      DB_USER: ${DB_USER}
-      DB_PASSWORD: ${DB_PASSWORD}
-      PAYMENT_USE_STUBS: ${PAYMENT_USE_STUBS:-false}
+      DB_NAME: ${DB_NAME:-paylink}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-paylink}:${RABBITMQ_PASSWORD:-paylink}@rabbitmq:5672
+      RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-paylink.events}
+      RABBITMQ_QUEUE: ${RABBITMQ_QUEUE:-paylink.events.main}
+      RABBITMQ_RETRY_QUEUE: ${RABBITMQ_RETRY_QUEUE:-paylink.events.retry}
+      RABBITMQ_DLQ: ${RABBITMQ_DLQ:-paylink.events.dlq}
+      RABBITMQ_RETRY_DELAY_MS: ${RABBITMQ_RETRY_DELAY_MS:-5000}
+      RABBITMQ_MAX_RETRIES: ${RABBITMQ_MAX_RETRIES:-3}
+      NOTIFICATION_RETRY_DELAY_MS: ${NOTIFICATION_RETRY_DELAY_MS:-500}
       ELECTROCO_API_VERSION: ${ELECTROCO_API_VERSION:-v1}
-      ELECTROCO_BASE_URL: ${ELECTROCO_BASE_URL:-}
-      ELECTROCO_SECRET: ${ELECTROCO_SECRET:-}
-      AQUACO_BASE_URL: ${AQUACO_BASE_URL:-}
-      TOPUPNET_BASE_URL: ${TOPUPNET_BASE_URL:-}
-      TOPUPNET_CALLBACK_URL: ${TOPUPNET_CALLBACK_URL:-}
-      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-}
+      ELECTROCO_BASE_URL: ${ELECTROCO_BASE_URL:-http://mock-electroco:4001}
+      ELECTROCO_SECRET: ${ELECTROCO_SECRET:-change_me}
+      AQUACO_BASE_URL: ${AQUACO_BASE_URL:-http://mock-aquaco:4002}
+      TOPUPNET_BASE_URL: ${TOPUPNET_BASE_URL:-http://mock-topupnet:4003}
+      TOPUPNET_CALLBACK_URL: ${TOPUPNET_CALLBACK_URL:-http://app:3000/api/callbacks/topupnet}
+      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-mock-callback-secret}
     depends_on:
       db:
         condition: service_healthy
-
-  db:
-    image: postgres:16-alpine
-    container_name: paylink-db
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${DB_NAME}
-      POSTGRES_USER: ${DB_USER}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      mock-electroco:
+        condition: service_healthy
+      mock-aquaco:
+        condition: service_healthy
+      mock-topupnet:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
-      interval: 5s
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    build: .
+    container_name: paylink-worker
+    command: ["npm", "run", "worker"]
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-paylink}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-paylink}:${RABBITMQ_PASSWORD:-paylink}@rabbitmq:5672
+      RABBITMQ_EXCHANGE: ${RABBITMQ_EXCHANGE:-paylink.events}
+      RABBITMQ_QUEUE: ${RABBITMQ_QUEUE:-paylink.events.main}
+      RABBITMQ_RETRY_QUEUE: ${RABBITMQ_RETRY_QUEUE:-paylink.events.retry}
+      RABBITMQ_DLQ: ${RABBITMQ_DLQ:-paylink.events.dlq}
+      RABBITMQ_RETRY_DELAY_MS: ${RABBITMQ_RETRY_DELAY_MS:-5000}
+      RABBITMQ_MAX_RETRIES: ${RABBITMQ_MAX_RETRIES:-3}
+      RABBITMQ_PREFETCH: ${RABBITMQ_PREFETCH:-10}
+      NOTIFICATION_RETRY_DELAY_MS: ${NOTIFICATION_RETRY_DELAY_MS:-500}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mock-electroco:
+    build: .
+    container_name: paylink-mock-electroco
+    command: ["node", "src/mock-billers/electroco.js"]
+    environment:
+      PORT: 4001
+      ELECTROCO_SECRET: ${ELECTROCO_SECRET:-change_me}
+      MOCK_TIMEOUT_DELAY_MS: ${MOCK_TIMEOUT_DELAY_MS:-12000}
+    ports:
+      - "4001:4001"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4001/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mock-aquaco:
+    build: .
+    container_name: paylink-mock-aquaco
+    command: ["node", "src/mock-billers/aquaco.js"]
+    environment:
+      PORT: 4002
+      MOCK_TIMEOUT_DELAY_MS: ${MOCK_TIMEOUT_DELAY_MS:-12000}
+    ports:
+      - "4002:4002"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4002/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mock-topupnet:
+    build: .
+    container_name: paylink-mock-topupnet
+    command: ["node", "src/mock-billers/topupnet.js"]
+    environment:
+      PORT: 4003
+      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-mock-callback-secret}
+      MOCK_TIMEOUT_DELAY_MS: ${MOCK_TIMEOUT_DELAY_MS:-12000}
+      MOCK_CALLBACK_DELAY_MS: ${MOCK_CALLBACK_DELAY_MS:-100}
+    ports:
+      - "4003:4003"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4003/health || exit 1"]
+      interval: 10s
       timeout: 5s
       retries: 5
 
 volumes:
   postgres_data:
+  rabbitmq_data:
