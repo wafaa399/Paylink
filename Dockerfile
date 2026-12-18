@@ -4,9 +4,10 @@ WORKDIR /app
 
 COPY package*.json ./
 
-RUN npm ci --omit=dev
+RUN npm ci
 
 COPY src ./src
+COPY migrations ./migrations
 
 EXPOSE 3000
 
