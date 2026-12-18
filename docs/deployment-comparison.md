@@ -1,67 +1,21 @@
-# Deployment Comparison — PayLink
+# PayLink deployment comparison
 
-- Date: 2026-12-17
-- Scope: options for running the PayLink Node.js API + PostgreSQL backend
+**Use local Docker Compose for the Phase 2 demonstration.** It runs the API, background worker, PostgreSQL 16, RabbitMQ and three mock billers on existing hardware. The [Compose configuration](../docker-compose.yml) requires the migration job to finish successfully before the API and worker start.
 
-## Requirements driving the choice
+## Cost, scaling and risk
 
-- Node.js 24 + Express 5 API in this repository.
-- PostgreSQL with `btree_gist`, exclusion constraints, triggers and `node-pg-migrate` migrations.
-- Money correctness depends on transactions, row locks and advisory locks, so the API and database must be close (low latency, stable connections).
-- Environment secrets (`DATABASE_URL`, `AUTH_SECRET`) must not be committed.
-- GitHub Actions runs migrations, build, lint and tests against PostgreSQL 16.
-  The workflow sets `DB_NAME=paylink` but omits `DB_TEST_NAME`. Suites guarded by
-  `tests/helpers/test-db.js` skip their database tests in that configuration.
-- NFR-2 requires 100 payments per second for 60 seconds. The [existing benchmark](performance-analysis.md)
-  used a simulated wallet and skipped HTTP. Repeat it through the deployed API
-  with real ledger writes and mock billers before claiming this throughput.
-- Phase 1 is a small team project: cost and operational simplicity matter, but the deployment must still run migrations safely and persist data.
+Costs assume the same demo workload. Cloud rates vary by region and capacity.
 
-## Options considered
+| Option | Cost | Scaling | Main risk and mitigation |
+| --- | --- | --- | --- |
+| Local Docker Compose | No cloud bill. The team supplies the computer, power and maintenance. | All services compete for CPU, memory and disk. A larger machine raises the limit. | Sleep or host failure stops the demo. Keep a separate backup and rehearse restoration before the presentation. |
+| Single cloud VM running Compose | Pay for VM hours, persistent disk, snapshots and outbound traffic. The team handles patching. | Resize the VM first. Multiple API instances require changes to fixed container names and port bindings, plus a load balancer. | One host still runs both the API and ledger. Restrict database and broker access to private networking and keep backups off the VM. |
+| Managed containers | Pay for API and worker resources, managed PostgreSQL and RabbitMQ, storage and traffic. Stateful services add a recurring cost even at low traffic. | Scale API and worker replicas separately. Cap combined connection pools to protect PostgreSQL. | More replicas can exhaust connections or repeat background work. Coordinate retries, retain idempotency checks and verify database support for `btree_gist`. |
 
-| Criterion | Docker Compose on a single VM | Managed PaaS (API + managed Postgres) | Kubernetes (managed cluster) |
-|---|---|---|---|
-| Setup effort | The repository defines `app`, `db` and a persistent `postgres_data` volume. | Provision an application and a database in the same region. | Configure workloads, ingress, network policy and a database. |
-| Operating cost | One VM plus off-host storage. The team maintains the host and database. | Separate application and database charges. The provider handles database maintenance. | Cluster, worker and database charges plus administration time. |
-| Migrations | Run once from a release checkout on the VM. | Use a release job with the migration files and tooling. | Run one migration Job per release before rolling out API pods. |
-| Scaling | Start with one API instance. The fixed container name and host port limit replication. | Add instances within the database connection budget. | Scale pods independently and cap total database connections. |
-| Database features | Control PostgreSQL 16 and extension privileges. | Verify `btree_gist` availability and installation rights. | Verify the same permissions on the selected database service. |
-| Availability and backups | VM failure interrupts both services. Schedule off-host backups and restore drills. | Select a plan with suitable failover and recovery options. | Multiple pods tolerate worker failures. Database failover still needs separate planning. |
-| Secrets | Inject runtime secrets on the host. | Use provider-managed secrets. | Restrict access to Secrets and enable encryption at rest. |
-| CI/CD | Build and deploy the image after checks pass. | Trigger a release from a tested revision. | Roll out a tested image with readiness checks. |
+## When to move to the cloud
 
-## Recommendation
-
-Use **Docker Compose on one VM for the Phase 1 demonstration**. It reuses the
-checked-in stack and gives the team control over PostgreSQL extensions. The team
-accepts downtime during a host failure. Choose managed PostgreSQL and a managed
-API platform when recovery targets exceed what the team can support on one VM.
-Kubernetes adds operational work without a demonstrated need for independent
-scaling at this stage.
+Choose a VM if the team needs a shared demo independent of a laptop. Choose managed services for independent scaling and managed recovery. The [sandbox benchmark](performance-analysis.md) submitted 100 payments per second for 10 seconds and completed about 44 per second overall. Repeat the test for the full 60 seconds required by NFR-2 and measure database lock waits before adding replicas. Requests that update the same wallet still serialize on its row lock.
 
 ## Release and recovery
 
-1. Run the build, tests and lint against a disposable PostgreSQL 16 database.
-   Set `DB_NAME` and `DB_TEST_NAME` to `paylink_test` and point `DATABASE_URL` at
-   that same database for migrations. Check the skipped count. Never run the
-   test suite against the deployment database.
-2. Start the deployment database with `docker compose up -d db`. Wait for its
-   health check and restrict access to published port 5432. Back up existing
-   data before migration and store encrypted backups off the VM.
-3. From a checkout of the release revision, run `npm ci --include=dev` and
-   `npm run migrate -- up` once with the deployment `DATABASE_URL`. The current
-   Dockerfile copies only the package files and `src` and omits development
-   dependencies, including `node-pg-migrate`. The app image cannot run this step.
-4. Supply `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` to the API
-   as read by `src/db.js`. Compose uses `db` as the database host. Pass a strong
-   `AUTH_SECRET` through a deployment override or secret store. The checked-in
-   Compose configuration omits it, so the token module falls back to a development key.
-5. Start the app and check `GET /health` for database connectivity. Payment routes
-   use the real Wallet, Fees, Fraud and Notification modules (`src/compose-payments.js`).
-   Before a live release, verify capture, duplicate requests, timeout recovery and an
-   unaffected biller during an outage.
-   Coordinate retry workers before adding replicas to avoid duplicate re-queries.
-6. If the release fails, restore the last compatible app image. Stop writes before
-   database recovery and reconcile any payments since the backup. Test restoration
-   on an isolated database. The Money Core seed rollback requires its original
-   tracking records and stops if data has changed or dependent rows are at risk.
+Back up PostgreSQL before migration. After deployment, check `GET /health` for API and database connectivity, then run a mock payment and verify its ledger entries and worker processing. If the release fails, restore the previous API and worker images only if the schema remains compatible. Pause writes during database recovery and reconcile payments before resuming.
