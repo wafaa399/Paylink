@@ -120,6 +120,10 @@ function createFeeService(feesRepository) {
       at,
       client,
     });
+    if (amountCents + result.feeCents > 99999999999999n) {
+      throw new Error("Amount is too large");
+    }
+
     const rate = await feesRepository.findActiveCommissionRate({
       billerId: numericBillerId,
       at,
