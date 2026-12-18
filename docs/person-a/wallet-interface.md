@@ -1,8 +1,8 @@
 # Wallet / Money Core interface (for Person B — Payment & Integration)
 
-Implements the wallet side of ADR 0002: **in-process interface**, and every call can
-join **your** open `pg` client so the payment state change and the money entry commit
-or roll back together.
+Payment Processing passes its open PostgreSQL client to Money Core so payment
+status and ledger movements commit together. See [data ownership](../adr/0001-data-ownership.md)
+and [module communication](../adr/0002-module-communication.md).
 
 ## How to get it
 
@@ -13,12 +13,15 @@ const walletModule = createWalletModule(pool); // pool = your pg Pool
 const wallet = walletModule.money;
 ```
 
-`wallet` exposes: `hold`, `release`, `debit`, `credit`, `refund`, `commission`,
+`wallet` exposes: `hold`, `capture`, `release`, `debit`, `credit`, `refund`, `commission`,
 `getWalletByCustomerId`, `keys`.
 
 ## Methods
 
-All six money methods take the same input:
+The six individual ledger operations accept an input object. Payment Processing
+uses the transaction methods below for holds, capture and release. Pass positive
+PostgreSQL BIGINT IDs as decimal strings when they exceed JavaScript's safe
+integer range. Unsafe numeric IDs are rejected.
 
 ```js
 wallet.hold({
@@ -27,6 +30,7 @@ wallet.hold({
   idempotencyKey,      // required, <= 150 chars, use wallet.keys.* below
   paymentId,           // optional, integer (stored on ledger_entry.payment_id)
   refundRequestId,     // optional, integer (stored on ledger_entry.refund_request_id)
+  topUpId,             // optional top-up reference for credit
   description,         // optional string
   client,              // optional: YOUR open pg client inside BEGIN ... COMMIT
 });
@@ -57,51 +61,31 @@ wallet.hold({
    balance, key reuse, frozen wallet), the wallet rolls back only its own savepoint;
    your transaction is still usable and you decide whether to commit or roll back.
 4. **Idempotency is exact.** Same key + same request (wallet, type, amount,
-   description, paymentId, refundRequestId) returns the original entry; same key +
+   description, paymentId, refundRequestId, topUpId) returns the original entry; same key +
    anything different throws `"Idempotency key already used"`.
 5. **Do not pass a client you did not open with `BEGIN`.**
 
-### Example: pay a bill (hold → biller call → debit / release)
+### Payment transaction sequence
 
-```js
-const client = await pool.connect();
-try {
-  await client.query("BEGIN");
+1. In the initiation transaction, insert the payment, run fraud checks and call
+   `wallet.hold(client, { walletId, amount: totalAmount, reference })`. Use the
+   payment reference and the full bill plus fee. Insufficient funds return
+   `false`. On success, record the hold and commit before contacting the biller.
+2. Call the adapter outside the database transaction. Keep funds held while
+   the outcome is uncertain.
+3. Lock the payment in a new transaction. On success, mark it `COMPLETED` and
+   call `wallet.capture(client, payment)`. It debits the bill, posts a nonzero
+   fee as `FEE_INCOME` with `keys.fee(paymentId)` and credits a nonzero agent
+   commission. Roll back the entire transaction if any posting fails.
+4. On definitive failure, mark the payment `FAILED`, call
+   `wallet.release(client, payment)` and mark it `REFUNDED` in the same transaction.
 
-  // 1. hold funds inside the payment transaction
-  await wallet.hold({
-    walletId,
-    amount: totalAmount,                 // "200.00"
-    idempotencyKey: wallet.keys.hold(paymentId),
-    paymentId,
-    description: `Hold for payment ${paymentId}`,
-    client,
-  });
-
-  // 2. move payment to FUNDS_HELD (your own tables, same client)
-  //    ... INSERT/UPDATE payment ...
-
-  await client.query("COMMIT");
-} catch (error) {
-  await client.query("ROLLBACK");
-  throw error;
-} finally {
-  client.release();
-}
-
-// 3. biller call happens AFTER commit, outside any transaction
-const billerResult = await billerAdapter.pay(...);
-
-// 4a. success -> capture the held money in a new transaction
-//     wallet.debit({ walletId, amount, idempotencyKey: wallet.keys.debit(paymentId), paymentId, client })
-
-// 4b. failure -> release the hold in a new transaction
-//     wallet.release({ walletId, amount, idempotencyKey: wallet.keys.release(paymentId), paymentId, client })
-```
+The integration tests inject these services into Payment Processing.
+`src/server.js` currently enables the payment routes only with stubs.
 
 ## Errors
 
-Errors are plain `Error` with these messages (keep matching on the message for now):
+Common errors include the following.
 
 - `Invalid wallet ID`
 - `Invalid idempotency key`
@@ -109,11 +93,14 @@ Errors are plain `Error` with these messages (keep matching on the message for n
 - `Invalid amount` (non-numeric / more than 2 decimals / negative)
 - `Amount must be greater than zero`
 - `Invalid description`
-- `Invalid payment ID` / `Invalid refund request ID`
+- `Invalid payment ID` / `Invalid refund request ID` / `Invalid top-up ID`
 - `Idempotency key already used`
 - `Wallet not found`
 - `Wallet is not active`
 - `Insufficient wallet balance`
+- `Payment does not match hold`
+- `Active agent wallet required`
+- `Only completed payments can be captured`
 
 ## Resolving a wallet
 
@@ -123,10 +110,13 @@ const walletRow = await wallet.getWalletByCustomerId(customerId); // throws "Wal
 
 ## Read methods (balance + history)
 
-`walletModule.ledgerService` (and `walletModule.service`) expose read methods that do
-not change money:
+Use `walletModule.service.getWalletSummary(customerId)` for a consistent snapshot
+of cached and ledger balances. Use `getTransactionHistory(customerId, { limit, offset })`
+on the same service for customer history. For wallet IDs, use the ledger service.
 
 ```js
+const { ledgerService } = walletModule;
+
 // Latest balances computed from the ledger (source of truth), strings with 2 decimals
 const { available_balance, held_balance } =
   await ledgerService.getBalances(walletId, { client }); // client optional
@@ -164,7 +154,7 @@ Wallet endpoints (owned by `wallet.routes.js`) require `Authorization: Bearer <t
 - `GET /api/wallets/:customerId/transactions?limit=50&offset=0` — newest-first
   history: `ledger_entry_id`, `entry_type`, `amount` (absolute, 2 decimals),
   `status`, `available_delta`, `held_delta`, `description`, `payment_id`,
-  `refund_request_id`, `created_at`. Status follows the linked refund request,
+  `refund_request_id`, `top_up_id`, `created_at`. Status follows the linked refund request,
   top-up or payment, so earlier holds reflect later payment outcomes. Missing
   linked records return `UNKNOWN`. Posted commissions and standalone entries
   return `COMPLETED`. Invalid pagination returns `400`
@@ -208,8 +198,11 @@ maths uses BigInt cents (`round half up`, never floating point).
 
 - `feeService.quote({ billerId, amount, at?, client? })` returns
   `{ biller_id, amount, fee, base_fee, total, fee_config_id, fee_type, promotion_applied, commission }`.
+- Payment Processing calls `feeService.calculate(client, { billerId, billAmount, agentId })`.
+  It returns `{ fee, feeConfigId, commission, commissionRateId }`. Without an agent,
+  commission is `"0.00"` and the rate ID is `null`.
 - `feeService.calculateForPayment({ billerId, amount, at?, client? })` returns
-  `{ fee, fee_config_id, fee_type, promotion_applied, commission }` for Person B.
+  `{ fee, fee_config_id, fee_type, promotion_applied, commission }`.
 - Active config resolution uses `is_active`, `effective_from`/`effective_to` at `at`
   (default now), biller-specific config first then global; active promotions linked
   through `base_fee_config_id` override the base fee (`FREE` → `0.00`).
