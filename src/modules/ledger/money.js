@@ -18,4 +18,19 @@ function formatCents(cents) {
   return `${negative ? "-" : ""}${whole}.${fraction}`;
 }
 
-module.exports = { parseCents, formatCents };
+function normalizeId(value, label) {
+  if (Number.isSafeInteger(value) && value > 0) {
+    return value;
+  }
+
+  if (typeof value === "bigint" || (typeof value === "string" && /^\d{1,19}$/.test(value))) {
+    const id = BigInt(value);
+    if (id > 0n && id <= 9223372036854775807n) {
+      return id <= Number.MAX_SAFE_INTEGER ? Number(id) : id.toString();
+    }
+  }
+
+  throw new Error(`Invalid ${label}`);
+}
+
+module.exports = { normalizeId, parseCents, formatCents };

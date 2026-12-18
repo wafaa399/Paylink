@@ -80,3 +80,35 @@ test("flat promotion discounts the base fee without going below zero", () => {
   };
   assert.equal(fee("300.00", fullDiscount, base), "0.00");
 });
+
+test("flat and tiered fees round half up to cents", () => {
+  assert.equal(fee("100", { fee_type: "FLAT", fee_value: "2.5049" }), "2.50");
+  assert.equal(fee("100", { fee_type: "FLAT", fee_value: "2.5050" }), "2.51");
+  assert.equal(fee("100", {
+    fee_type: "TIERED",
+    tiers: [{ min_amount: "0", fee_value: "2.5099" }],
+  }), "2.51");
+});
+
+test("flat discounts round to cents before subtraction", () => {
+  const base = { fee_type: "FLAT", fee_value: "2.50" };
+  assert.equal(fee("100", {
+    fee_type: "PROMOTIONAL",
+    promotion_type: "FLAT_DISCOUNT",
+    promotion_value: "1.0099",
+  }, base), "1.49");
+});
+
+test("flat agent commissions round half up to cents", async () => {
+  const createFeeService = require("../src/modules/fees/fee.service");
+  const service = createFeeService({
+    findBiller: async () => ({ status: "ACTIVE" }),
+    findActiveFeeConfigs: async () => [{ fee_type: "FLAT", fee_value: "2.50" }],
+    findActiveCommissionRate: async () => ({
+      commission_type: "FLAT",
+      commission_value: "1.0050",
+    }),
+  });
+  const quote = await service.quote({ billerId: 1, amount: "100" });
+  assert.equal(quote.commission, "1.01");
+});

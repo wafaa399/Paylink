@@ -1,4 +1,4 @@
-const { parseCents, formatCents } = require("./money");
+const { normalizeId, parseCents, formatCents } = require("./money");
 
 function createLedgerService(ledgerRepository) {
   const allowedTypes = [
@@ -10,21 +10,6 @@ function createLedgerService(ledgerRepository) {
     "CREDIT",
     "COMMISSION",
   ];
-
-  function normalizeId(value, label) {
-    if (Number.isSafeInteger(value) && value > 0) {
-      return value;
-    }
-
-    if (typeof value === "bigint" || (typeof value === "string" && /^\d{1,19}$/.test(value))) {
-      const id = BigInt(value);
-      if (id > 0n && id <= 9223372036854775807n) {
-        return id <= Number.MAX_SAFE_INTEGER ? Number(id) : id.toString();
-      }
-    }
-
-    throw new Error(`Invalid ${label}`);
-  }
 
   function normalizePagination({ limit = 50, offset = 0 } = {}) {
     const normalizedLimit = Number(limit);
