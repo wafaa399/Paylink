@@ -10,7 +10,7 @@ our critique, final code) are in the files named in the last column.
 | State | Only the transitions in brief section 2.5 are allowed | `src/modules/payments/paymentStateMachine.js` | `person-b-ai-prompt-log.md` (B) |
 | Strategy | Fee rules differ per biller (fixed, percentage, tiered, promotion) | `src/modules/fees/strategies/`, `src/modules/fees/fee.service.js` | [Person A](strategy.md) |
 | Chain of Responsibility | Fraud checks run in order and the first failing rule stops the payment | `src/modules/fraud/handlers/`, `src/modules/fraud/fraud.service.js` | [Person A](chain-of-responsibility.md) |
-| Observer | A payment result must reach SMS, email and push without Payment Processing knowing the channels | `src/modules/notifications/notification.subject.js`, `notification.observer.js` | Person C |
+| Observer | A payment result must reach SMS, email and push without Payment Processing knowing the channels | `src/modules/notifications/notification.subject.js`, `notification.observer.js` | `person-c-ai-prompt-log.md` (Person C) |
 
 Six patterns are listed; the brief asks for at least five.
 

@@ -6,12 +6,8 @@ const BillerFactory = require("./modules/billers/biller.factory");
 const createPaymentRepository = require("./modules/payments/payment.repository");
 const createPaymentService = require("./modules/payments/payment.service");
 const startRetryJob = require("./modules/payments/paymentRetry");
-const createWalletModule = require("./modules/wallet");
-const createFeeService = require("./modules/fees/fee.service");
-const createFeesRepository = require("./modules/fees/fees.repository");
-const createFraudService = require("./modules/fraud/fraud.service");
-const { createFraudRepository } = require("./modules/fraud/fraud.repository");
-const { createNotificationModule } = require("./modules/notifications");
+const buildPaymentService = require("./compose-payments");
+const { createRabbitEventBus } = require("./modules/events");
 
 const PORT = process.env.PORT || 3000;
 
@@ -25,14 +21,8 @@ if (process.env.PAYMENT_USE_STUBS === "true") {
     });
     console.warn("Payments are running with STUB modules: no money moves");
 } else {
-    paymentService = createPaymentService({
-        repository: createPaymentRepository(pool),
-        billerFactory: new BillerFactory(),
-        wallet: createWalletModule(pool).money,
-        fees: createFeeService(createFeesRepository(pool)),
-        fraud: createFraudService(createFraudRepository(pool)),
-        notifier: createNotificationModule({ pool }).notifier
-    });
+    const eventBus = process.env.RABBITMQ_URL ? createRabbitEventBus() : null;
+    paymentService = buildPaymentService(pool, { eventBus });
 }
 startRetryJob(paymentService);
 
