@@ -79,7 +79,7 @@ function createFraudService(fraudRepository) {
 
   return checkPayment({
     customerId: request.customerId,
-    amount: request.totalAmount,
+       amount: payment.bill_amount,
     billerId: payment.biller_id,
     currentPaymentId: payment.payment_id,
     client,
