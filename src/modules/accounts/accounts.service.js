@@ -1,3 +1,4 @@
+const { normalizeId } = require("../ledger/money");
 const createAccountsRepository = require("./accounts.repository");
 const createAdminRepository = require("../admin/admin.repository");
 
@@ -10,13 +11,7 @@ function createAccountsService(pool) {
   const adminRepository = createAdminRepository(pool);
 
   function normalizeCustomerId(customerId) {
-    const numeric = Number(customerId);
-
-    if (!Number.isInteger(numeric) || numeric <= 0) {
-      throw new Error("Invalid customer ID");
-    }
-
-    return numeric;
+    return normalizeId(customerId, "customer ID");
   }
 
   function normalizeReason(reason) {

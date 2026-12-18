@@ -1,8 +1,9 @@
-const { parseCents, formatCents } = require("../ledger/money");
+const { normalizeId, parseCents, formatCents } = require("../ledger/money");
 const {
   calculateFeeCents,
   clampFee,
   roundDivide,
+  roundToCents,
   toScaled,
 } = require("./strategies/fixedFee");
 
@@ -38,8 +39,8 @@ function createFeeService(feesRepository) {
       configs.find(
         (config) =>
           config.fee_type === "PROMOTIONAL" &&
-          Number(config.base_fee_config_id) ===
-            Number(baseConfig.fee_config_id),
+          String(config.base_fee_config_id) ===
+            String(baseConfig.fee_config_id),
       ) || null;
 
     return { baseConfig, promotion };
@@ -74,7 +75,7 @@ function createFeeService(feesRepository) {
     }
 
     if (rate.commission_type === "FLAT") {
-      const flat = parseCents(rate.commission_value);
+      const flat = roundToCents(rate.commission_value);
       return feeCents > flat ? flat : feeCents;
     }
 
@@ -85,11 +86,7 @@ function createFeeService(feesRepository) {
   }
 
   async function buildQuote({ billerId, amount, at = new Date(), client } = {}) {
-    const numericBillerId = Number(billerId);
-
-    if (!Number.isInteger(numericBillerId) || numericBillerId <= 0) {
-      throw new Error("Invalid biller ID");
-    }
+    const numericBillerId = normalizeId(billerId, "biller ID");
 
     const amountString = String(amount ?? "");
 

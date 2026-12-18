@@ -6,10 +6,16 @@ const BillerFactory = require("./modules/billers/biller.factory");
 const createPaymentRepository = require("./modules/payments/payment.repository");
 const createPaymentService = require("./modules/payments/payment.service");
 const startRetryJob = require("./modules/payments/paymentRetry");
+const createWalletModule = require("./modules/wallet");
+const createFeeService = require("./modules/fees/fee.service");
+const createFeesRepository = require("./modules/fees/fees.repository");
+const createFraudService = require("./modules/fraud/fraud.service");
+const { createFraudRepository } = require("./modules/fraud/fraud.repository");
+const { createNotificationModule } = require("./modules/notifications");
 
 const PORT = process.env.PORT || 3000;
 
-// Payments stay disabled until the other modules are plugged in here.
+// Real modules by default; stubs only when PAYMENT_USE_STUBS=true.
 let paymentService;
 if (process.env.PAYMENT_USE_STUBS === "true") {
     paymentService = createPaymentService({
@@ -17,9 +23,18 @@ if (process.env.PAYMENT_USE_STUBS === "true") {
         billerFactory: new BillerFactory(),
         ...require("./modules/payments/payment.stubs")
     });
-    startRetryJob(paymentService);
     console.warn("Payments are running with STUB modules: no money moves");
+} else {
+    paymentService = createPaymentService({
+        repository: createPaymentRepository(pool),
+        billerFactory: new BillerFactory(),
+        wallet: createWalletModule(pool).money,
+        fees: createFeeService(createFeesRepository(pool)),
+        fraud: createFraudService(createFraudRepository(pool)),
+        notifier: createNotificationModule({ pool }).notifier
+    });
 }
+startRetryJob(paymentService);
 
 const app = createApp(pool, {
     paymentService,

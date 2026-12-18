@@ -1,10 +1,8 @@
-const { parseCents } = require("../ledger/money");
+const { normalizeId, parseCents } = require("../ledger/money");
 
 function createWalletService(walletRepository, ledgerService = null) {
   async function getWalletByCustomerId(customerId, client) {
-    if (!Number.isInteger(Number(customerId)) || Number(customerId) <= 0) {
-      throw new Error("Invalid customer ID");
-    }
+    customerId = normalizeId(customerId, "customer ID");
 
     const wallet = await walletRepository.findByCustomerId(customerId, client);
 
@@ -62,9 +60,7 @@ function createWalletService(walletRepository, ledgerService = null) {
   }
 
   async function createWallet(customerId) {
-    if (!Number.isInteger(Number(customerId)) || Number(customerId) <= 0) {
-      throw new Error("Invalid customer ID");
-    }
+    customerId = normalizeId(customerId, "customer ID");
 
     const customer = await walletRepository.findCustomerById(customerId);
 

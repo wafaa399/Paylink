@@ -283,3 +283,45 @@ test("forwards the caller database client to the repository", async () => {
 
   assert.equal(repository.calls[0].options.client, client);
 });
+
+test("preserves PostgreSQL BIGINT IDs across ledger writes and reads", async () => {
+  const walletId = "9007199254740993";
+  const repository = createCapturingRepository();
+  repository.getBalances = async (id) => {
+    assert.equal(id, walletId);
+    return { available_balance: "0.00", held_balance: "0.00" };
+  };
+  repository.listEntries = async (id) => {
+    assert.equal(id, walletId);
+    return [];
+  };
+  const service = createLedgerService(repository);
+  const entry = await service.createEntry({
+    walletId,
+    idempotencyKey: "large-ids",
+    entryType: "CREDIT",
+    amount: "10.00",
+    paymentId: "9007199254740992",
+    refundRequestId: 9007199254740993n,
+    topUpId: "9223372036854775807",
+  });
+
+  assert.equal(entry.walletId, walletId);
+  assert.equal(entry.paymentId, "9007199254740992");
+  assert.equal(entry.refundRequestId, "9007199254740993");
+  assert.equal(entry.topUpId, "9223372036854775807");
+  await service.getBalances(walletId);
+  await service.listEntries(walletId);
+});
+
+test("rejects unsafe numbers and invalid BIGINT IDs before writing", async () => {
+  const repository = createCapturingRepository();
+  const service = createLedgerService(repository);
+  const input = { walletId: 1, idempotencyKey: "invalid-id", entryType: "HOLD", amount: "1.00" };
+
+  for (const id of [Number.MAX_SAFE_INTEGER + 1, "9223372036854775808", "1e3", true]) {
+    await assert.rejects(service.createEntry({ ...input, walletId: id }), /Invalid wallet ID/);
+    await assert.rejects(service.createEntry({ ...input, paymentId: id }), /Invalid payment ID/);
+  }
+  assert.equal(repository.calls.length, 0);
+});

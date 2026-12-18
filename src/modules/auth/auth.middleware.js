@@ -1,3 +1,4 @@
+const { normalizeId } = require("../ledger/money");
 const { verifyToken } = require("./token");
 
 function createRequireAuth() {
@@ -16,13 +17,7 @@ function createRequireAuth() {
 
     try {
       const payload = verifyToken(token);
-      const customerId = Number(payload.sub);
-
-      if (!Number.isInteger(customerId) || customerId <= 0) {
-        throw new Error("Invalid token");
-      }
-
-      req.customerId = customerId;
+      req.customerId = normalizeId(payload.sub, "customer ID");
       next();
     } catch {
       res.status(401).json({

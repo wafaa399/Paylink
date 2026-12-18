@@ -1,8 +1,10 @@
+const { normalizeId } = require("../ledger/money");
 function createWalletController(walletService) {
-  function requireOwnCustomerId(req, res) {
-    const requestedId = Number(req.params.customerId);
-
-    if (!Number.isInteger(requestedId) || requestedId <= 0) {
+  function requireOwnCustomerId(req, res, value = req.params.customerId) {
+    let requestedId;
+    try {
+      requestedId = normalizeId(value, "customer ID");
+    } catch {
       res.status(400).json({
         status: "error",
         message: "Invalid customer ID",
@@ -86,21 +88,8 @@ function createWalletController(walletService) {
   }
 
   async function createWallet(req, res) {
-    const customerId = (req.body || {}).customerId;
-
-    if (!Number.isInteger(Number(customerId)) || Number(customerId) <= 0) {
-      res.status(400).json({
-        status: "error",
-        message: "Invalid customer ID",
-      });
-      return;
-    }
-
-    if (Number(customerId) !== req.customerId) {
-      res.status(403).json({
-        status: "error",
-        message: "Access denied",
-      });
+    const customerId = requireOwnCustomerId(req, res, req.body?.customerId ?? null);
+    if (customerId === null) {
       return;
     }
 

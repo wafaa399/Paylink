@@ -227,3 +227,13 @@ test("POST /api/wallets returns 409 when database detects duplicate wallet", asy
   assert.equal(response.status, 409);
   assert.equal(response.body.message, "Customer already has a wallet");
 });
+
+test("wallet access distinguishes adjacent BIGINT customer IDs", async () => {
+  const app = createApp(createMockPool(mockWallet));
+  const token = authHeader("9007199254740993");
+
+  await request(app).get("/api/wallets/9007199254740992")
+    .set("Authorization", token).expect(403);
+  await request(app).get("/api/wallets/9007199254740993")
+    .set("Authorization", token).expect(200);
+});

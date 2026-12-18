@@ -1,4 +1,4 @@
-const { parseCents } = require("../ledger/money");
+const { normalizeId, parseCents } = require("../ledger/money");
 const BlockedAccountHandler = require("./handlers/blockedAccount.handler");
 const DailyLimitHandler = require("./handlers/dailyLimit.handler");
 const VelocityHandler = require("./handlers/velocity.handler");
@@ -47,23 +47,12 @@ function createFraudService(fraudRepository) {
     at = null,
     client = null,
   } = {}) {
-    const numericCustomerId = Number(customerId);
-
-    if (!Number.isInteger(numericCustomerId) || numericCustomerId <= 0) {
-      throw new Error("Invalid customer ID");
-    }
+    const numericCustomerId = normalizeId(customerId, "customer ID");
 
     const amountCents = normalizeAmount(amount);
     const normalizedAt = normalizeAt(at);
     const numericBillerId =
-      billerId === undefined || billerId === null ? null : Number(billerId);
-
-    if (
-      numericBillerId !== null &&
-      (!Number.isInteger(numericBillerId) || numericBillerId <= 0)
-    ) {
-      throw new Error("Invalid biller ID");
-    }
+      billerId === null ? null : normalizeId(billerId, "biller ID");
 
     const customer = await fraudRepository.findCustomer(
       numericCustomerId,
@@ -86,15 +75,16 @@ function createFraudService(fraudRepository) {
   }
 
   async function check(client, request) {
-    const payment = await fraudRepository.findInitiatedPayment(client, request);
-    return checkPayment({
-      customerId: request.customerId,
-      amount: payment.bill_amount,
-      billerId: payment.biller_id,
-      currentPaymentId: payment.payment_id,
-      client,
-    });
-  }
+  const payment = await fraudRepository.findInitiatedPayment(client, request);
+
+  return checkPayment({
+    customerId: request.customerId,
+       amount: payment.bill_amount,
+    billerId: payment.biller_id,
+    currentPaymentId: payment.payment_id,
+    client,
+  });
+}
 
   return { checkPayment, check };
 }
