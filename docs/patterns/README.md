@@ -8,7 +8,7 @@ our critique, final code) are in the files named in the last column.
 | Adapter | Billers use JSON, XML and callbacks; Payment Processing needs one interface | `src/modules/billers/adapters/`, `src/modules/billers/biller.interface.js` | `person-b-ai-prompt-log.md` (B) |
 | Factory | Payment Processing must not know which class serves which biller; a new biller must not change it | `src/modules/billers/biller.factory.js` | `person-b-ai-prompt-log.md` (B) |
 | State | Only the transitions in brief section 2.5 are allowed | `src/modules/payments/paymentStateMachine.js` | `person-b-ai-prompt-log.md` (B) |
-| Strategy | Fee rules differ per biller (fixed, percentage, tiered, promotion) | `src/modules/fees/strategies/`, `src/modules/fees/fee.service.js` | Person A |
+| Strategy | Fee rules differ per biller (fixed, percentage, tiered, promotion) | `src/modules/fees/strategies/`, `src/modules/fees/fee.service.js` | [Person A](strategy.md) |
 | Chain of Responsibility | Fraud checks run in order and the first failing rule stops the payment | `src/modules/fraud/handlers/`, `src/modules/fraud/fraud.service.js` | Person A |
 | Observer | A payment result must reach SMS, email and push without Payment Processing knowing the channels | `src/modules/notifications/notification.subject.js`, `notification.observer.js` | Person C |
 
