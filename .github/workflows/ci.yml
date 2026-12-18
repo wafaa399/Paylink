@@ -54,11 +54,29 @@ jobs:
       - name: Run Database Migrations
         run: npm run migrate -- up
 
+      - name: Verify Migration Tables
+        run: |
+          node -e "const { Pool } = require('pg'); const pool = new Pool({ connectionString: process.env.DATABASE_URL }); (async () => { const res = await pool.query(\"SELECT tablename FROM pg_tables WHERE schemaname = 'public'\"); const names = res.rows.map((row) => row.tablename); const expected = ['admin_user', 'notification', 'notification_attempt', 'settlement_file', 'reconciliation_report', 'reconciliation_item']; const missing = expected.filter((table) => !names.includes(table)); if (missing.length > 0) { console.error('Missing tables: ' + missing.join(', ')); process.exitCode = 1; } else { console.log('Verified tables: ' + expected.join(', ')); } await pool.end(); })().catch((error) => { console.error(error); process.exitCode = 1; });"
+
       - name: Build
         run: npm run build
 
       - name: Lint
         run: npm run lint
 
-      - name: Run Tests
-        run: npm test
+      - name: Run Tests with Coverage
+        run: npm run test:coverage
+
+  docker-build:
+    name: Docker Image and Compose Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Validate Compose File
+        run: docker compose config -q
+
+      - name: Build Docker Image
+        run: docker build -t paylink:ci .

@@ -1,5 +1,6 @@
 const express = require("express");
 const createWalletRoutes = require("./modules/wallet/wallet.routes");
+const createReconciliationRoutes = require("./modules/reconciliation/reconciliation.routes");
 
 function createApp(pool) {
   const app = express();
@@ -7,6 +8,7 @@ function createApp(pool) {
   app.use(express.json());
 
   app.use("/api/wallets", createWalletRoutes(pool));
+  app.use("/api/reconciliation", createReconciliationRoutes(pool));
 
   app.get("/health", async (_req, res) => {
     try {
