@@ -259,9 +259,14 @@ Public read endpoints:
   fields, `validation_rule`, `min_amount`, `max_amount`; disabled biller/service → `404`.
 
 `catalogService.assertBillerAvailable(billerId)` throws `Error("biller unavailable")`
-for disabled or missing billers so payments can be rejected with that reason. Adding
-a biller requires only rows in `biller`, `biller_service` and `service_input_field`
-(admin API or SQL) — no code change.
+for disabled or missing billers so payments can be rejected with that reason. To list a biller, configure
+`biller`, `biller_service` and `service_input_field` through the admin API or SQL.
+
+For payments, configure an active fee rule and register the adapter in Biller
+Integration. `BillerFactory` accepts an `adapters` map keyed by the uppercase biller
+name. The Hard Case #8 test in `tests/catalog.integration.test.js` injects a
+simulated payment adapter and exercises AquaCo through the same factory. Both
+use the existing payment, wallet, fraud and fee services.
 
 ## Admin / support endpoints
 
