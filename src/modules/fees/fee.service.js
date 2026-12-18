@@ -9,6 +9,12 @@ const {
 
 const DEFAULT_COMMISSION_PERCENT = 400000n;
 
+function checkWalletCapacity(cents) {
+  if (cents > 99999999999999n) {
+    throw new Error("Amount is too large");
+  }
+}
+
 function createFeeService(feesRepository) {
   async function resolveBaseConfig({ billerId, at, client }) {
     const configs = await feesRepository.findActiveFeeConfigs({
@@ -100,9 +106,7 @@ function createFeeService(feesRepository) {
       throw new Error("Amount must be greater than zero");
     }
 
-    if (amountCents > 99999999999999n) {
-      throw new Error("Amount is too large");
-    }
+    checkWalletCapacity(amountCents);
 
     const biller = await feesRepository.findBiller(numericBillerId, client);
 
@@ -120,9 +124,8 @@ function createFeeService(feesRepository) {
       at,
       client,
     });
-    if (amountCents + result.feeCents > 99999999999999n) {
-      throw new Error("Amount is too large");
-    }
+    const totalCents = amountCents + result.feeCents;
+    checkWalletCapacity(totalCents);
 
     const rate = await feesRepository.findActiveCommissionRate({
       billerId: numericBillerId,
@@ -135,7 +138,7 @@ function createFeeService(feesRepository) {
       amount: formatCents(amountCents),
       fee: formatCents(result.feeCents),
       base_fee: formatCents(result.baseFeeCents),
-      total: formatCents(amountCents + result.feeCents),
+      total: formatCents(totalCents),
       fee_config_id: result.feeConfigId,
       fee_type: result.feeType,
       promotion_applied: result.promotionApplied,
