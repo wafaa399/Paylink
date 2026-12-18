@@ -184,6 +184,63 @@ it("agent commission is credited once with the completed debit", async () => {
   });
 });
 
+it("an approved refund records its reviewer, time and reason once across retries", async () => {
+  const { customerId, walletId } = await createTestWallet();
+  const { money } = createWalletModule(pool);
+  const { rows } = await pool.query(
+    "SELECT biller_id FROM biller WHERE name = 'AquaCo'",
+  );
+  const payments = createTestPayments(money, async () => ({ status: "SUCCESS" }));
+  await money.credit({ walletId, amount: "30.00", idempotencyKey: randomUUID() });
+  const { payment } = await payments.pay(randomUUID(), {
+    customerId, walletId, billerId: rows[0].biller_id, amount: "20.00", accountRef: "123456",
+  });
+  assert.equal(payment.status, "COMPLETED");
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const reviewer = await client.query(
+      `INSERT INTO admin_user (full_name, email, role, password_hash)
+       VALUES ('Refund reviewer', $1, 'SUPPORT', 'unused') RETURNING admin_id`,
+      [`${randomUUID()}@example.com`],
+    );
+    const adminId = reviewer.rows[0].admin_id;
+    const approved = await client.query(
+      `INSERT INTO refund_request
+         (payment_id, customer_id, amount, reason, status, reviewed_by, reviewed_at)
+       VALUES ($1, $2, '20.00', 'Incorrect bill', 'APPROVED', $3, NOW())
+       RETURNING refund_request_id`,
+      [payment.payment_id, customerId, adminId],
+    );
+    const refundRequestId = approved.rows[0].refund_request_id;
+    const input = {
+      client, walletId, refundRequestId, amount: "20.00",
+      idempotencyKey: money.keys.refund(refundRequestId),
+    };
+    await money.refund(input);
+    await money.refund(input);
+
+    const audit = await client.query(
+      `SELECT a.action, a.actor_type, a.admin_id, a.reason, a.performed_at
+       FROM ledger_entry e LEFT JOIN audit_log a
+         ON a.entity_type = 'ledger_entry' AND a.entity_id = e.ledger_entry_id
+       WHERE e.refund_request_id = $1 AND e.wallet_id = $2`,
+      [refundRequestId, walletId],
+    );
+    assert.equal(audit.rowCount, 1);
+    const row = audit.rows[0];
+    assert.equal(row.action, "REFUND");
+    assert.equal(row.actor_type, "SUPPORT");
+    assert.equal(row.admin_id, adminId);
+    assert.equal(row.reason, "Incorrect bill");
+    assert.ok(row.performed_at);
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+  }
+});
+
 it("payments check the bill before fees and hold the full total", async () => {
   const { customerId, walletId } = await createTestWallet();
   const { money } = createWalletModule(pool);
