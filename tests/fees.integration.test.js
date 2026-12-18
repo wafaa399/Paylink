@@ -185,3 +185,15 @@ it("disabled biller is rejected as unavailable and bad input is validated", asyn
 test.after(async () => {
   await pool.end();
 });
+
+it("fee quotes check the wallet capacity after adding the fee", async () => {
+  const billerId = await billerIdByName("AquaCo");
+
+  const exact = await quote(billerId, "999999999997.49");
+  assert.equal(exact.status, 200);
+  assert.equal(exact.body.data.total, "999999999999.99");
+
+  const overflow = await quote(billerId, "999999999997.50");
+  assert.equal(overflow.status, 400);
+  assert.equal(overflow.body.message, "Amount is too large");
+});
