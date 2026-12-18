@@ -45,10 +45,18 @@ This repository is our year-work project: from requirements to a locally deploye
 | CI (migrations + table verification, build, lint, tests with coverage threshold, Docker build) | Updated | `.github/workflows/ci.yml` |
 | Architecture Decision Records | Written | `docs/adr/0003-*.md` … `0006-*.md` |
 
+### Hard Cases #5 and #7 (practical interpretation)
+
+The original specifications for Hard Cases #5 and #7 were not present in the available assignment/project files. The implementation and tests for these cases therefore follow a practical interpretation of the existing requirements (US-23 and US-26), not an official definition:
+
+- **Hard Case #5 — permanent SMS delivery failure:** A payment completes successfully and triggers an SMS notification. The SMS provider fails every delivery attempt. The notification is attempted exactly 3 times in total and ends as `UNDELIVERED`. The notification failure does not change the `COMPLETED` payment or its ledger entries.
+- **Hard Case #7 — settlement amount discrepancy:** A settlement file contains the same `payment_reference` as a completed PayLink payment but with a different amount. Reconciliation flags the record as `AMOUNT_MISMATCH` and stores the discrepancy in the reconciliation report. Reconciliation remains report-only and does not modify the payment or ledger.
+
+Tests: `tests/notifications.test.js` (`Hard Case #5`) and `tests/reconciliation.test.js` (`Hard Case #7`).
+
 ### Not implemented yet / blocked
 
 - **Audit Log (US-25)**: blocked pending coordination with Person A, whose branch `feature/person-a-money-core-p0` already contains an `audit_log` migration (`1797320000000_fee-config-min-max-audit-log.js`) with a different shape and ADR 0001 calls the table shared append-only. No duplicate migration or partial implementation was added on this branch.
-- **Hard Cases #5 and #7**: their content is not defined in the available project files yet, so no implementation was attempted.
 - **Live RabbitMQ and Docker runtime**: not executed locally. Unit tests cover the event bus logic with a fake channel; Docker Compose runtime health is not yet asserted by CI.
 - **Notifications**: providers are simulated in-process (real SMS/email/push gateways are out of scope).
 - **Reconciliation**: report-only; it never changes payment or ledger state.
@@ -215,7 +223,7 @@ Person C's deliverables are complete on this branch without touching Person A's 
 | Person B | Merge `createApp(pool, { paymentService, callbackSecret })` with the reconciliation routes mounted at `/api/reconciliation`. Inject the notification module's `notifier.notify(event, payment)` port (already compatible with Person B's `COMPLETED` / `FAILED` call) into `createPaymentService`, or publish the same events via the event bus after commit. |
 | Person B | Payment events are not published from this branch because the payment flow is owned by Person B. At integration, wire Person B's post-commit `notifier` call to publish `payment.completed` / `payment.failed` envelopes via `src/modules/events/` so the worker's notification handlers consume them. |
 | Person B | Reconciliation `POST /api/reconciliation/settlements` stays synchronous on this branch (returns 201 with the saved report). Publishing `settlement.received` instead is an optional later integration step that needs agreement because it changes the response contract. |
-| Team | **Hard Cases #5 and #7** are not defined in the available project files; provide their specifications before implementation. |
+| Team | **Hard Cases #5 and #7**: original specifications were not present in the available project files. Practical interpretations based on US-23 and US-26 are implemented and tested; see [Hard Cases #5 and #7](#hard-cases-5-and-7-practical-interpretation). |
 
 ## Architecture Decision Records
 

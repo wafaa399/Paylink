@@ -4,6 +4,7 @@ const NotificationSubject = require("../src/modules/notifications/notification.s
 const createChannelObserver = require("../src/modules/notifications/notification.observer");
 const createSimulatedProvider = require("../src/modules/notifications/providers/simulated.provider");
 const createNotificationRepository = require("../src/modules/notifications/notification.repository");
+const createPaymentService = require("../src/modules/payments/payment.service");
 const {
   createNotificationModule,
   createNotificationService
@@ -241,6 +242,110 @@ test("notification becomes UNDELIVERED after the third failed attempt", async ()
   assert.ok(result.attempts.every((item) => item.error_message === "provider is down"));
   assert.equal(repository.notifications[0].status, "UNDELIVERED");
   assert.equal(repository.attempts.length, 3);
+});
+
+test("Hard Case #5: permanent SMS failure leaves a completed payment and its ledger unchanged", async () => {
+  const repository = createFakeRepository();
+  const providers = quietProviders();
+  let smsCalls = 0;
+
+  providers.SMS = createSimulatedProvider({
+    channel: "SMS",
+    logger: null,
+    sendImpl: async () => {
+      smsCalls += 1;
+      throw new Error("SMS provider unavailable");
+    }
+  });
+
+  const notificationModule = createNotificationModule({
+    repository,
+    providers,
+    serviceOptions: { clock: createClock() }
+  });
+
+  let paymentRow = {
+    payment_id: payment.payment_id,
+    payment_reference: payment.payment_reference,
+    customer_id: payment.customer_id,
+    wallet_id: 5,
+    bill_amount: payment.bill_amount,
+    total_amount: payment.total_amount,
+    status: "SENT_TO_BILLER"
+  };
+  const statusUpdates = [];
+  const ledgerEntries = [];
+  const paymentService = createPaymentService({
+    repository: {
+      async transaction(work) {
+        return work({});
+      },
+      async lockByReference() {
+        return { ...paymentRow };
+      },
+      async updateStatus(client, current, status, options) {
+        statusUpdates.push({
+          from: current.status,
+          to: status,
+          reason: options.reason
+        });
+        paymentRow = { ...current, status };
+        return { ...paymentRow };
+      }
+    },
+    billerFactory: { getAdapter: () => { throw new Error("not used"); } },
+    fees: { calculate: async () => ({ fee: "2.50", commission: "0.00" }) },
+    fraud: { check: async () => ({ allowed: true }) },
+    wallet: {
+      async capture(client, completedPayment) {
+        ledgerEntries.push({
+          type: "DEBIT",
+          paymentReference: completedPayment.payment_reference,
+          amount: completedPayment.total_amount
+        });
+      },
+      async release() {
+        throw new Error("completed payment must not be released");
+      }
+    },
+    notifier: notificationModule.notifier,
+    logger: { info() {}, warn() {}, error() {} },
+    clock: createClock()
+  });
+
+  const completed = await paymentService.applyResult(
+    payment.payment_reference,
+    { status: "SUCCESS" },
+    "ElectroCo"
+  );
+
+  assert.equal(completed.status, "COMPLETED");
+  assert.equal(paymentRow.status, "COMPLETED");
+  assert.deepEqual(statusUpdates, [{
+    from: "SENT_TO_BILLER",
+    to: "COMPLETED",
+    reason: "COMPLETED reported by ElectroCo"
+  }]);
+  assert.deepEqual(ledgerEntries, [{
+    type: "DEBIT",
+    paymentReference: payment.payment_reference,
+    amount: payment.total_amount
+  }]);
+
+  assert.equal(smsCalls, 3);
+  const smsNotification = repository.notifications.find((item) => item.channel === "SMS");
+  const smsAttempts = repository.attempts.filter(
+    (item) => item.notification_id === smsNotification.notification_id
+  );
+  assert.equal(smsNotification.status, "UNDELIVERED");
+  assert.equal(smsAttempts.length, 3);
+  assert.deepEqual(smsAttempts.map((item) => item.attempt_number), [1, 2, 3]);
+  assert.ok(smsAttempts.every((item) => item.result === "FAILED"));
+  assert.ok(smsAttempts.every((item) => item.error_message === "SMS provider unavailable"));
+
+  const pushNotification = repository.notifications.find((item) => item.channel === "PUSH");
+  assert.equal(pushNotification.status, "SENT");
+  assert.equal(providers.PUSH.deliveries.length, 1);
 });
 
 test("EMAIL channel is supported and uses the customer email", async () => {

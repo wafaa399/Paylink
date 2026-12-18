@@ -651,6 +651,48 @@ test("POST /api/reconciliation/settlements stores a report and GET returns it", 
   assert.equal(reportResponse.body.data.items.length, 1);
 });
 
+test("Hard Case #7: settlement amount discrepancy is reported without mutating payment or ledger", async () => {
+  const payment = {
+    payment_id: 7,
+    payment_reference: "PL-HC7",
+    bill_amount: "350.00",
+    total_amount: "352.50",
+    status: "COMPLETED",
+    created_at: "2026-12-16T09:00:00.000Z"
+  };
+  const originalPayment = { ...payment };
+  const pool = createMockPool({ systemPayments: [payment] });
+  const app = createApp(pool);
+
+  const response = await request(app)
+    .post("/api/reconciliation/settlements")
+    .send({
+      billerId: 5,
+      fileName: "electroco-2026-12-16.csv",
+      settlementDate,
+      content: "payment_reference,biller_txn_ref,amount\nPL-HC7,EC-HC7,347.50"
+    });
+
+  assert.equal(response.status, 201);
+  assert.equal(response.body.status, "success");
+  assert.equal(response.body.data.items.length, 1);
+
+  const [item] = response.body.data.items;
+  assert.equal(item.payment_id, payment.payment_id);
+  assert.equal(item.result, RECONCILIATION_RESULTS.AMOUNT_MISMATCH);
+  assert.equal(item.settlement_amount, "347.50");
+  assert.equal(item.system_amount, "350.00");
+  assert.equal(response.body.data.report.mismatched_count, 1);
+  assert.equal(response.body.data.report.total_discrepancy, "2.50");
+
+  assert.deepEqual(payment, originalPayment);
+  const protectedWrites = pool.queries.filter(({ sql }) =>
+    /^(INSERT INTO|UPDATE|DELETE FROM)\s+(payment|ledger_entry)\b/i.test(sql.trim())
+  );
+  assert.deepEqual(protectedWrites, []);
+  assert.ok(pool.queries.every(({ sql }) => !/ledger_entry/i.test(sql)));
+});
+
 test("POST /api/reconciliation/settlements rolls back when persistence fails", async () => {
   const pool = createMockPool({ failInsertReport: true });
   const app = createApp(pool);
